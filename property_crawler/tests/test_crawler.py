@@ -8,11 +8,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from property_crawler.classify import (deal_from_label, detect_availability, detect_deal, detect_type,
-                                       split_locality)
+from property_crawler.classify import (deal_from_label, detect_availability, detect_bedrooms, detect_deal,
+                                       detect_type, split_locality)
 from property_crawler.blocking import block_reason, parse_retry_after
-from property_crawler.crawler import PropertyCrawler
+from property_crawler.crawler import PropertyCrawler, SiteResult
 from property_crawler.extractor import Listing, extract_listings, next_page_url, parse_number
+from property_crawler.filters import Filters
 from property_crawler.fetcher import FetchedPage, PlaywrightFetcher, RobotsChecker
 from property_crawler.indexer import ListingIndexer
 from property_crawler.main import CrawlerService
@@ -151,6 +152,13 @@ def test_shipped_sites_file_crawls_immoweb_first():
     assert sites[0].currency == "EUR"
     assert [detect_deal(u) for u in sites[0].start_urls] == ["rent", "sale"]
     assert len({s.name for s in sites}) == len(sites)
+
+
+def test_shipped_sites_file_keeps_three_bedrooms_and_up_everywhere():
+    sites = load_sites(SITES_FILE)
+    assert sites and all(s.filters.min_bedrooms == 3 for s in sites)
+    immoweb = sites[0]
+    assert all("minBedroomCount=3" in u and "orderBy=newest" in u for u in immoweb.search_urls())
 
 
 def test_every_enabled_site_has_selectors_that_compile():
@@ -292,6 +300,236 @@ def test_a_site_with_an_unknown_deal_is_skipped(tmp_path, caplog):
     assert "swap" in caplog.text
 
 
+# --- filters ----------------------------------------------------------------
+
+def _candidate(rooms=None, price=None, area=None, city=None, kind=None) -> Listing:
+    return Listing(site="portal", url=f"https://portal.example/o/{rooms}-{price}", rooms=rooms,
+                   price=price, area=area, city=city, property_type=kind)
+
+
+def test_min_bedrooms_keeps_three_and_up():
+    f = Filters.from_dict({"min_bedrooms": 3})
+    assert f.reject_reason(_candidate(rooms=3)) is None
+    assert f.reject_reason(_candidate(rooms=5)) is None
+    assert f.reject_reason(_candidate(rooms=2)) == "bedrooms 2 outside min bedrooms 3"
+
+
+def test_unknown_values_are_dropped_unless_keep_unknown():
+    assert Filters.from_dict({"min_bedrooms": 3}).reject_reason(_candidate()) == "bedrooms unknown"
+    assert Filters.from_dict({"min_bedrooms": 3, "keep_unknown": True}).reject_reason(_candidate()) is None
+
+
+def test_every_filter_kind():
+    f = Filters.from_dict({"min_bedrooms": 2, "max_bedrooms": 4, "min_price": 800, "max_price": 1500,
+                           "min_area": 60, "max_area": 200, "cities": ["Ghent", "Antwerp"],
+                           "property_types": "house"})
+    ok = dict(rooms=3, price=1200, area=90, city="9000 Ghent", kind="House")
+    assert f.reject_reason(_candidate(**ok)) is None
+    for change in ({"rooms": 5}, {"price": 1600}, {"price": 700}, {"area": 50}, {"area": 250},
+                   {"city": "Brussels"}, {"kind": "Apartment"}):
+        assert f.reject_reason(_candidate(**{**ok, **change})) is not None, change
+
+
+def test_no_filters_accept_everything():
+    assert Filters().reject_reason(_candidate()) is None
+    assert Filters().fingerprint() == "" and Filters().describe() == "none"
+
+
+@pytest.mark.parametrize("raw, message", [
+    ({"min_bedroom": 3}, "unknown filter"),
+    ({"min_bedrooms": "3"}, "must be a number"),
+    ({"max_price": True}, "must be a number"),
+])
+def test_bad_filters_are_refused(raw, message):
+    with pytest.raises(ValueError, match=message):
+        Filters.from_dict(raw)
+
+
+def test_a_site_overrides_the_shared_filters_key_by_key():
+    shared = Filters.from_dict({"min_bedrooms": 3, "max_price": 2000})
+    mine = shared.merged({"max_price": 1500, "cities": ["Ghent"]})
+    assert (mine.min_bedrooms, mine.max_price, mine.cities) == (3, 1500, ("Ghent",))
+    assert shared.merged({"min_bedrooms": None}).min_bedrooms is None   # null switches one off
+
+
+def test_load_sites_applies_shared_and_per_site_filters(tmp_path):
+    path = tmp_path / "sites.json"
+    path.write_text(json.dumps({"filters": {"min_bedrooms": 3}, "sites": [
+        {"name": "a", "url": "https://a.example/rent?sort=new", "listing_selector": ".x",
+         "filter_params": {"min_bedrooms": "beds", "cities": "loc"}, "filters": {"cities": ["Ghent", "Gent"]}},
+        {"name": "b", "url": "https://b.example/", "listing_selector": ".x", "filters": {"min_bedrooms": 4}},
+    ]}))
+    a, b = load_sites(path)
+    assert a.filters.min_bedrooms == 3 and b.filters.min_bedrooms == 4
+    assert a.search_urls() == ["https://a.example/rent?sort=new&beds=3&loc=Ghent,Gent"]
+    assert b.search_urls() == ["https://b.example/"]   # no filter_params → URL unchanged
+
+
+def test_a_filter_param_replaces_the_same_parameter_in_the_url(tmp_path):
+    site = _site(start_urls=["https://a.example/?minBedroomCount=1&page=1"],
+                 filters=Filters(min_bedrooms=3), filter_params={"min_bedrooms": "minBedroomCount"})
+    assert site.search_urls() == ["https://a.example/?minBedroomCount=3&page=1"]
+
+
+@pytest.mark.parametrize("data, error", [
+    ({"filters": {"min_bedroom": 3}, "sites": [{"name": "a", "url": "https://a.example", "listing_selector": ".x"}]},
+     "no sites crawled"),
+    ({"sites": [{"name": "a", "url": "https://a.example", "listing_selector": ".x", "filters": {"bedrooms": 3}}]},
+     "site #1"),
+    ({"sites": [{"name": "a", "url": "https://a.example", "listing_selector": ".x",
+                 "filter_params": {"bedrooms": "beds"}}]}, "site #1"),
+])
+def test_a_typo_in_filters_crawls_nothing_rather_than_everything(tmp_path, caplog, data, error):
+    path = tmp_path / "sites.json"
+    path.write_text(json.dumps(data))
+    with caplog.at_level(logging.ERROR):
+        assert load_sites(path) == []
+    assert error in caplog.text
+
+
+def _cards_with_rooms(rooms: list[int]) -> str:
+    return _page([f'<article class="offer"><a href="/offer/{i}"><h2>Flat {i}</h2></a>'
+                  f'<span class="rooms">{n} rooms</span><span class="price">1 000 €</span></article>'
+                  for i, n in enumerate(rooms)])
+
+
+def test_crawler_indexes_only_listings_that_match(tmp_path):
+    pages = {BASE + "1": _cards_with_rooms([2, 3, 4, 1])}
+    indexer = FakeIndexer()
+    site = _site(filters=Filters(min_bedrooms=3))
+    report = _crawler(tmp_path, [site], FakeFetcher(pages), indexer).run_once()
+    assert sorted(l.rooms for l in indexer.indexed) == [3, 4]
+    assert sorted(l.rooms for l in indexer.removed) == [1, 2]   # in case they were indexed before
+    assert (report.sites[0].indexed, report.sites[0].filtered_out) == (2, 2)
+    assert "2 filtered out" in report.summary()
+
+
+def test_filtered_out_listings_count_as_seen_for_paging(tmp_path):
+    pages = {BASE + "1": _page([_card(1), _card(2)], "?page=2"), BASE + "2": _page([_card(3)])}
+    site = _site(filters=Filters(min_bedrooms=3))            # every card has 2 rooms
+    _crawler(tmp_path, [site], FakeFetcher(pages), FakeIndexer()).run_once()
+    fetcher = FakeFetcher(pages)
+    _crawler(tmp_path, [site], fetcher, FakeIndexer()).run_once()
+    assert fetcher.fetched == [BASE + "1"]                   # nothing new → stop after page 1
+
+
+def test_changing_a_filter_rechecks_listings_seen_before(tmp_path):
+    pages = {BASE + "1": _cards_with_rooms([2, 3])}
+    _crawler(tmp_path, [_site(filters=Filters(min_bedrooms=3))], FakeFetcher(pages), FakeIndexer()).run_once()
+    indexer = FakeIndexer()
+    _crawler(tmp_path, [_site(filters=Filters(min_bedrooms=2))], FakeFetcher(pages), indexer).run_once()
+    assert [l.rooms for l in indexer.indexed] == [2]            # the 2-bed is indexed now
+    indexer = FakeIndexer()
+    _crawler(tmp_path, [_site(filters=Filters(min_bedrooms=2))], FakeFetcher(pages), indexer).run_once()
+    assert indexer.indexed == []                                # and not again
+
+
+def test_a_listing_that_stops_matching_is_removed_from_the_index(tmp_path):
+    site = _site(filters=Filters(max_price=1200))
+    pages = {BASE + "1": _page([_card(1, price="1 100 €")])}
+    _crawler(tmp_path, [site], FakeFetcher(pages), FakeIndexer()).run_once()
+    pages[BASE + "1"] = _page([_card(1, price="1 400 €")])
+    indexer = FakeIndexer()
+    _crawler(tmp_path, [site], FakeFetcher(pages), indexer).run_once()
+    assert indexer.indexed == [] and [l.price for l in indexer.removed] == [1400]
+    assert SeenStore(tmp_path / "seen.db").count() == 0         # and its row is gone
+
+
+def test_indexer_remove_deletes_the_vectors():
+    vector_index = MagicMock()
+    ListingIndexer(vector_index).remove([_listing(1), _listing(2)])
+    vector_index.delete.assert_called_once_with([_listing(1).id, _listing(2).id])
+    ListingIndexer(vector_index).remove([])
+    assert vector_index.delete.call_count == 1
+
+
+def test_filtered_out_listings_never_reach_the_listings_table(tmp_path):
+    pages = {BASE + "1": _cards_with_rooms([1, 2, 3])}
+    report = _crawler(tmp_path, [_site(filters=Filters(min_bedrooms=3))], FakeFetcher(pages), FakeIndexer()).run_once()
+    with SeenStore(tmp_path / "seen.db") as store:
+        assert store.count() == 1 and store.filtered_out_count("portal") == 2
+    conn = sqlite3.connect(tmp_path / "seen.db")
+    assert [r[0] for r in conn.execute("SELECT rooms FROM listings")] == [3.0]
+    assert report.sites[0].filtered_out == 2
+
+
+def test_a_listing_filtered_out_before_is_indexed_when_it_matches(tmp_path):
+    site = _site(filters=Filters(min_bedrooms=3))
+    pages = {BASE + "1": _cards_with_rooms([2])}
+    _crawler(tmp_path, [site], FakeFetcher(pages), FakeIndexer()).run_once()
+    pages[BASE + "1"] = _cards_with_rooms([3])             # the ad now says 3 bedrooms
+    indexer = FakeIndexer()
+    _crawler(tmp_path, [site], FakeFetcher(pages), indexer).run_once()
+    assert [l.rooms for l in indexer.indexed] == [3]
+    with SeenStore(tmp_path / "seen.db") as store:
+        assert store.filtered_out_count() == 0
+
+
+def test_filtering_out_the_original_of_a_duplicate_resets_the_duplicate(tmp_path):
+    crawler = _crawler(tmp_path, [], FakeFetcher({}), FakeIndexer())
+    crawler._index_matching([_flat("agency", 1)])
+    crawler._index_matching([_flat("portal", 7)])           # recorded as the agency flat's duplicate
+    crawler._store.record_filtered_out([(_flat("agency", 1), "test")], "fp")
+    conn = sqlite3.connect(tmp_path / "seen.db")
+    assert conn.execute("SELECT duplicate_of, content_hash FROM listings").fetchall() == [(None, "")]
+
+
+def test_the_pass_history_counts_filtered_out_listings(tmp_path):
+    with SeenStore(tmp_path / "seen.db") as store:
+        run = store.start_run(datetime(2026, 11, 29, tzinfo=timezone.utc))
+        store.finish_run(run, datetime(2026, 11, 29, 0, 5, tzinfo=timezone.utc), "ok",
+                         [SiteResult("portal", pages=1, found=5, new=2, indexed=2, filtered_out=3)])
+        assert store.runs()[0]["sites"][0]["filtered_out"] == 3
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Maison 3 chambres, 150 m²", 3), ("4 slaapkamers en tuin", 4), ("2 bed flat", 2), ("3 bdr. 85 m²", 3),
+    ("3 ch. jardin", 3), ("Woning met 5 slpk", 5), ("3-bedroom house", 3), ("1 bedroom", 1),
+    ("2 bathrooms, garden", None), ("150 m², garage", None), ("chambre d'hôtes", None), ("", None),
+])
+def test_detect_bedrooms(text, expected):
+    assert detect_bedrooms(text) == expected
+
+
+def test_bedrooms_come_from_the_card_text_when_a_site_has_no_bedroom_field():
+    site = _site(fields={"title": FieldSelector("h2"), "price": FieldSelector(".price")})
+    html = _page(['<article class="offer"><a href="/o/1"><h2>Woning te huur</h2></a>'
+                  '<span class="price">1 200 €</span><p>Ruime woning met 4 slaapkamers</p></article>'])
+    [listing] = extract_listings(html, site, "https://portal.example/")
+    assert listing.rooms == 4
+
+
+def test_the_sites_own_bedroom_field_wins_over_the_text():
+    site = _site()   # has a .rooms field
+    html = _page(['<article class="offer"><a href="/o/1"><h2>Flat</h2></a><span class="rooms">2 rooms</span>'
+                  '<p>near 3 bed houses</p></article>'])
+    assert extract_listings(html, site, "https://portal.example/")[0].rooms == 2
+
+
+# --- purge --filters ----------------------------------------------------------
+
+def test_purge_filters_finds_stored_listings_that_no_longer_match(tmp_path):
+    from property_crawler.purge import not_matching, purge_filtered
+    with SeenStore(tmp_path / "seen.db") as store:
+        store.touch([_candidate(rooms=2), _candidate(rooms=3), _candidate(rooms=None)])
+        strict = _site(filters=Filters(min_bedrooms=3))
+        rejected = not_matching(store, [strict], Filters())
+        assert sorted(reason for _, reason in rejected) == ["bedrooms 2 outside min bedrooms 3", "bedrooms unknown"]
+        vector_index = MagicMock()
+        assert purge_filtered(store, vector_index, [strict], Filters(), delete=False) == 2
+        vector_index.delete.assert_not_called() ; assert store.count() == 3
+        assert purge_filtered(store, vector_index, [strict], Filters(), delete=True) == 2
+        assert len(vector_index.delete.call_args.args[0]) == 2 and store.count() == 1
+
+
+def test_purge_filters_judges_a_site_no_longer_crawled_by_the_shared_filters(tmp_path):
+    from property_crawler.purge import not_matching
+    with SeenStore(tmp_path / "seen.db") as store:
+        store.touch([Listing(site="gone", url="https://gone.example/1", rooms=1)])
+        assert len(not_matching(store, [], Filters(min_bedrooms=3))) == 1
+        assert not_matching(store, [], Filters()) == []
+
+
 # --- seen store -------------------------------------------------------------
 
 def _listing(n: int, price: float = 1000) -> Listing:
@@ -387,6 +625,9 @@ class FakeIndexer:
             raise RuntimeError("pinecone down")
         self.indexed.extend(listings)
         return len(listings)
+
+    def remove(self, listings):
+        self.removed = getattr(self, "removed", []) + list(listings)
 
 
 BASE = "https://portal.example/rent?page="
@@ -789,7 +1030,7 @@ def test_each_pass_is_recorded_with_per_site_counts(tmp_path):
     assert (first["started_at"], first["finished_at"], first["status"]) == (
         "2026-11-26T12:00:00+00:00", "2026-11-26T12:03:00+00:00", "ok")
     assert first["sites"] == [{"site": "portal", "status": "ok", "pages": 3, "found": 4, "new": 4,
-                               "indexed": 4, "detail": None}]
+                               "indexed": 4, "filtered_out": 0, "detail": None}]
     assert second["sites"][0]["found"] == 2 and second["sites"][0]["new"] == 0   # stopped at known ones
 
 
@@ -989,8 +1230,8 @@ def test_the_same_property_on_another_site_is_stored_once(tmp_path):
     indexer = FakeIndexer()
     crawler = _crawler(tmp_path, [], FakeFetcher({}), indexer)
     store = crawler._store
-    crawler._index([_flat("agency", 1)])
-    fresh, new, indexed = crawler._index([_flat("portal", 7), _flat("portal", 8, price=1200)])
+    crawler._index_matching([_flat("agency", 1)])
+    fresh, new, indexed = crawler._index_matching([_flat("portal", 7), _flat("portal", 8, price=1200)])
     assert (len(fresh), new, indexed) == (2, 2, 1)                   # flat 7 is the agency's flat 1
     assert [l.url for l in indexer.indexed] == ["https://agency.example/1", "https://portal.example/8"]
     conn = sqlite3.connect(tmp_path / "seen.db")
@@ -998,7 +1239,7 @@ def test_the_same_property_on_another_site_is_stored_once(tmp_path):
     assert rows["https://portal.example/7"] == _flat("agency", 1).id
     assert rows["https://agency.example/1"] is None and rows["https://portal.example/8"] is None
     # Seen again unchanged: still a duplicate, still not indexed
-    assert crawler._index([_flat("portal", 7)]) == ([], 0, 0)
+    assert crawler._index_matching([_flat("portal", 7)]) == ([], 0, 0)
     assert store.count() == 3
 
 
@@ -1006,7 +1247,7 @@ def test_identical_flats_on_one_site_are_kept_apart(tmp_path):
     # A new-build project lists several identical flats: same site, different ads → all kept
     indexer = FakeIndexer()
     crawler = _crawler(tmp_path, [], FakeFetcher({}), indexer)
-    crawler._index([_flat("agency", 1), _flat("agency", 2)])
+    crawler._index_matching([_flat("agency", 1), _flat("agency", 2)])
     assert len(indexer.indexed) == 2
 
 

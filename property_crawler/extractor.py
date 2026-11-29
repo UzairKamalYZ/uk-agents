@@ -10,8 +10,8 @@ from urllib.parse import parse_qsl, urldefrag, urlencode, urljoin, urlsplit, url
 
 from bs4 import BeautifulSoup, Tag
 
-from .classify import (AVAILABLE, deal_from_label, detect_availability, detect_deal, detect_type,
-                       split_locality)
+from .classify import (AVAILABLE, deal_from_label, detect_availability, detect_bedrooms, detect_deal,
+                       detect_type, split_locality)
 from .sites import FieldSelector, Site
 
 MAX_DESCRIPTION_CHARS = 1000
@@ -183,6 +183,10 @@ _KNOWN_FIELDS = {"title", "price", "city", "rooms", "area", "type", "description
                  "deal", "availability", "photo"}
 
 
+def _first_known(value, fallback):
+    return value if value is not None else fallback()
+
+
 def extract_listings(html: str, site: Site, page_url: str) -> list[Listing]:
     """Every listing card on the page; a card without a link gets a URL from its text."""
     soup = BeautifulSoup(html, "html.parser")
@@ -216,7 +220,8 @@ def extract_listings(html: str, site: Site, page_url: str) -> list[Listing]:
             price=parse_number(price_text),
             price_text=price_text,
             currency=site.currency,
-            rooms=parse_number(values.get("rooms")),
+            # No bedroom field, or it read nothing: "3 slaapkamers" / "3 ch." in the card itself
+            rooms=_first_known(parse_number(values.get("rooms")), lambda: detect_bedrooms(f"{title} {card_text}")),
             area=parse_number(values.get("area")),
             property_type=(values.get("type") or site.property_type
                            or detect_type(title) or detect_type(card_text)),

@@ -1,4 +1,7 @@
 {
+  "filters": {
+    "min_bedrooms": 3
+  },
   "sites": [
     {
       "name": "immoweb",
@@ -19,7 +22,11 @@
       },
       "next_page_selector": "a.pagination__link--next",
       "max_pages": 3,
-      "currency": "EUR"
+      "currency": "EUR",
+      "filter_params": {
+        "min_bedrooms": "minBedroomCount",
+        "max_bedrooms": "maxBedroomCount"
+      }
     },
     {
       "name": "example-portal",
