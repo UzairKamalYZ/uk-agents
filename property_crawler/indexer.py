@@ -25,3 +25,8 @@ class ListingIndexer:
             self._vector_index.upsert({l.id: l.metadata(crawled_at) for l in batch})
             written += len(batch)
         return written
+
+    def remove(self, listings: list[Listing]) -> None:
+        """Delete these listings' vectors (deleting an id that isn't there is a no-op)."""
+        if listings:
+            self._vector_index.delete([l.id for l in listings])

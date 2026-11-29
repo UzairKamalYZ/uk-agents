@@ -39,6 +39,7 @@ class SiteResult:
     found: int = 0
     new: int = 0                    # listings never stored before (indexed also counts changed ones)
     indexed: int = 0
+    filtered_out: int = 0           # didn't match the site's filters this pass (newly or changed)
     error: str | None = None
     blocked: str | None = None      # why the site refused us this pass
     skipped: str | None = None      # still backing off from an earlier block
@@ -59,6 +60,8 @@ class SiteResult:
         if self.skipped:
             return f"{self.site}: skipped ({self.skipped})"
         text = f"{self.site}: {self.pages} page(s), {self.found} listing(s), {self.new} new, {self.indexed} indexed"
+        if self.filtered_out:
+            text += f", {self.filtered_out} filtered out"
         if self.blocked:
             text += f", blocked: {self.blocked}"
         if self.error:
@@ -140,7 +143,8 @@ class PropertyCrawler:
         result = SiteResult(site.name)
         try:
             self._fetcher.new_site()
-            for start_url in site.start_urls:
+            logger.info("[crawler] %s: filters %s", site.name, site.filters.describe())
+            for start_url in site.search_urls():
                 self._crawl_from(site, start_url, result)
             self._store.clear_block(site.name)
         except SiteBlocked as block:
@@ -176,9 +180,10 @@ class PropertyCrawler:
             if not listings:
                 logger.warning("[crawler] %s: no listings matched %r on %s — check the selectors",
                                site.name, site.listing_selector, url)
-            fresh, new, indexed = self._index(listings)
+            fresh, new, indexed, filtered_out = self._index(site, listings)
             result.new += new
             result.indexed += indexed
+            result.filtered_out += filtered_out
             if site.stop_when_seen and listings and not fresh:
                 logger.info("[crawler] %s: nothing new on %s — not paging further", site.name, url)
                 return
@@ -190,7 +195,33 @@ class PropertyCrawler:
             self._sleep(self._jitter(self._delay))
         self._loads += 1
 
-    def _index(self, listings: list[Listing]) -> tuple[list[Listing], int, int]:
+    def _index(self, site: Site, listings: list[Listing]) -> tuple[list[Listing], int, int, int]:
+        """
+        Listings that don't match the site's filters are neither indexed nor stored: their
+        vector and row are deleted (they may be from before the filter, or have stopped
+        matching) and they are remembered apart, so paging still knows they were seen.
+        The rest as before. Returns (new or changed listings, matching or not; how many were
+        never stored before; how many were embedded; how many were filtered out).
+        """
+        matching, rejected = [], []
+        for listing in listings:
+            reason = site.filters.reject_reason(listing)
+            if reason:
+                rejected.append((listing, reason))
+            else:
+                matching.append(listing)
+        fingerprint = site.filters.fingerprint()
+        newly_rejected = self._store.unseen_filtered_out([l for l, _ in rejected], fingerprint)
+        if newly_rejected:
+            self._indexer.remove(newly_rejected)
+            reasons = dict((l.id, r) for l, r in rejected)
+            self._store.record_filtered_out([(l, reasons[l.id]) for l in newly_rejected], fingerprint)
+            logger.debug("[crawler] %s: filtered out %s", site.name,
+                         "; ".join(f"{l.url} ({reasons[l.id]})" for l in newly_rejected))
+        fresh, new, indexed = self._index_matching(matching)
+        return fresh + newly_rejected, new, indexed, len(newly_rejected)
+
+    def _index_matching(self, listings: list[Listing]) -> tuple[list[Listing], int, int]:
         """New or changed listings, how many were never stored before, and how many were embedded. The same property already
         stored from another site (same fingerprint) is recorded as its duplicate, not embedded again."""
         fresh = self._store.unseen(listings)
@@ -207,6 +238,7 @@ class PropertyCrawler:
         if fresh:
             # Only after the upsert succeeded, so a failure is retried next pass
             self._store.touch(fresh, duplicate_of=duplicate_of)
+            self._store.clear_filtered_out(fresh)   # may have been filtered out before
         if duplicate_of:
             logger.info("[crawler] %d listing(s) already found on another site — not indexed again",
                         len(duplicate_of))

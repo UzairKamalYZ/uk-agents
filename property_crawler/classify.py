@@ -133,3 +133,18 @@ def split_locality(locality: str | None) -> tuple[str | None, str | None]:
     if match and match.group(1):
         return match.group(1).strip(" ,-"), match.group(2)
     return text, None
+
+
+# "3 bedrooms", "3 bed", "3 bdr.", "3 slaapkamers", "3 slpk", "3 chambres", "3 ch." — not "3 bathrooms"
+_BEDROOMS = re.compile(
+    r"(?<![\d.,])(\d{1,2})\s*(?:-\s*)?(?:bedrooms?|beds?(?![a-z])|bdrms?|bdr\.?(?![a-z])|bd(?![a-z])"
+    r"|slaapkamers?|slpk\.?|chambres?(?!\s+(?:d['’]hôtes?|froides?))|ch\.|ch(?![a-z]))",
+    re.IGNORECASE,
+)
+
+
+def detect_bedrooms(text: str) -> float | None:
+    """The bedroom count the text names ("3 slaapkamers" → 3), or None. Used when a site has no
+    bedroom field of its own."""
+    match = _BEDROOMS.search(text or "")
+    return float(match.group(1)) if match else None

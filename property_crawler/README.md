@@ -18,7 +18,7 @@ python -m property_crawler.main --once      # one pass now, then exit
 for each enabled site in sites.json (in order):
     still backing off from a block?    → skip it this pass
     fresh browser context (no cookies carried between sites)
-    for each start URL:
+    for each start URL (with the filters put into it, see filter_params):
         page = start URL
         while page and pages < max_pages:
             robots.txt allows it?          (CRAWLER_RESPECT_ROBOTS)
@@ -26,6 +26,7 @@ for each enabled site in sites.json (in order):
             render in Chromium, wait for `wait_for`, scroll `scrolls` times
             refused (403/429/503, bot check)?  → stop this site, back off
             cards → listings               (extractor.py, CSS selectors)
+            matches the filters?           no  → delete its vector and row (if any), remember it apart
             new or changed? (seen.db)      → embed + upsert to Pinecone, then mark seen
             nothing new on this page?      → stop paging (stop_when_seen)
             page = the `next_page_selector` link
@@ -93,8 +94,42 @@ The crawler never tries to get *past* a block. It doesn't solve CAPTCHAs, fake a
 | `deal` | detected | `rent` or `sale` when every listing on the site is one (`buy`/`sell` are accepted too). Left out, it is detected per listing (see below) |
 | `enabled` | `true` | `false` keeps the entry without crawling it; a switched-off entry may lack its selectors |
 | `todo` | none | A note on what is missing before the site can be switched on (ignored by the crawler) |
+| `filters` | the file's top-level `filters` | This site's own [filters](#filters), merged key by key over the shared ones |
+| `filter_params` | `{}` | Filter → the site's own search-URL parameter, e.g. `{"min_bedrooms": "minBedroomCount"}`. The filter's value is put into every start URL, so the site returns only matches and fewer pages are needed |
 
 The shipped `sites.json` crawls Immoweb (see below) and 24 more Belgian portals, agencies, classifieds and student-housing sites; it also holds one disabled example. The other 29 sites asked for are kept switched off, each with a `todo` saying why (it refuses automated browsers, is down, duplicates a crawled site, or has no listing pages). To find selectors, open a listing page in Chrome, right-click a listing → Inspect, and pick the class shared by every card. A site whose selectors match nothing logs `no listings matched … check the selectors`.
+
+## Filters
+
+Which listings the crawler keeps is set by parameters in `sites.json`, not in code. A top-level `"filters"` block applies to every site, and a site's own `"filters"` overrides it key by key (`null` switches one off for that site):
+
+```json
+{
+  "filters": {"min_bedrooms": 3},
+  "sites": [
+    {"name": "immoweb", "...": "...", "filters": {"max_price": 2500, "cities": ["Gent", "Ghent"]}}
+  ]
+}
+```
+
+| Filter | Keeps a listing when |
+|---|---|
+| `min_bedrooms` / `max_bedrooms` | its bedroom count is at least / at most this |
+| `min_price` / `max_price` | its price is at least / at most this (rent and sale prices alike: give a rent site and a sale site their own) |
+| `min_area` / `max_area` | its surface in m² is at least / at most this |
+| `cities` | its city contains one of these, any case (`"Gent"` matches `9000 Gent`) |
+| `property_types` | its type contains one of these, any case (`"House"`, `"Apartment"`, …) |
+| `keep_unknown` | `true`: keep a listing whose filtered value couldn't be read. Default `false`: drop it, so `min_bedrooms: 3` never lets through a listing of unknown size |
+
+**The shipped file keeps 3 bedrooms and up** (`"min_bedrooms": 3`) on every site.
+
+- **Bedrooms come from the site's `rooms` field.** When a site has none, or it reads nothing on a card, they come from the card's text: "3 bedrooms", "3 bed", "3 bdr", "3 slaapkamers", "3 slpk", "3 chambres", "3 ch." (`classify.detect_bedrooms`). A card that names no bedroom count at all is dropped, unless the site sets `keep_unknown`.
+- **Changes need no restart.** `sites.json` is re-read every pass.
+- **The filters are applied twice.** First the site is asked for matches only, through `filter_params`. Then every listing is checked again before it is stored, so a site that ignores a parameter changes nothing.
+- **Filtered-out listings never reach the `listings` table** (so my-stats never shows them) **or Pinecone.** If one is there from before the filter existed, or because it stopped matching later (a price rise, say), its row and vector are deleted the next time it is seen. They are remembered apart, in `filtered_out`, so paging still stops at known listings. After a filter change, a listing that now matches is indexed the next time it is seen.
+- **To clean up listings no pass will see again** (older than the sites' first pages), run `python -m property_crawler.purge --filters`. See [Clearing out old data](#clearing-out-old-data).
+- **A typo is caught, not ignored.** An unknown filter name or a non-number limit skips that site, or every site if it is in the top-level block, with an error in `logs/crawler.log`. It never crawls everything unfiltered.
+- The log shows the filters in use (`immoweb: filters min_bedrooms=3`) and how many listings they dropped (`… 12 filtered out`); so does the pass history (`filtered_out`).
 
 ## What the crawler works out for each listing
 
@@ -155,6 +190,7 @@ Every pass is logged in `seen.db`, and **my-stats' Crawler page reads it read-on
 | `found` | Listings read from those pages |
 | `new` | Of those, listings never stored before |
 | `indexed` | New or changed listings embedded into Pinecone (duplicates of another site's listing are not) |
+| `filtered_out` | Listings that didn't match the site's [filters](#filters) (first seen, or changed, this pass) |
 | `detail` | The block reason, back-off or error text |
 
 ## When it runs
@@ -177,7 +213,7 @@ Each listing is embedded as text, for example `Sunny 2-bed. Apartment in Ghent. 
 
 ## Immoweb
 
-`sites.json` crawls two Immoweb searches, newest first: houses and apartments `for-rent` and `for-sale` anywhere in Belgium. That's up to 3 result pages (about 90 listings) per search per pass; the URL tells the crawler which listings are for rent and which for sale. To narrow it, change the search on immoweb.be and paste the resulting URL into `start_urls`. Keep `orderBy=newest`, so the crawler stops at the first page with nothing new.
+`sites.json` crawls two Immoweb searches, newest first: houses and apartments `for-rent` and `for-sale` anywhere in Belgium. That's up to 3 result pages (about 90 listings) per search per pass; the URL tells the crawler which listings are for rent and which for sale. The bedroom filters are put into both URLs through `filter_params` (`min_bedrooms` → `minBedroomCount`, `max_bedrooms` → `maxBedroomCount`); with the shipped filter it requests `…&minBedroomCount=3`. Prices are not mapped, because one price filter can't suit both a rent and a sale search. A price filter still applies, as the crawler's own check. For other criteria, change the search on immoweb.be and paste the resulting URL into `start_urls`. Keep `orderBy=newest`, so the crawler stops at the first page with nothing new. Immoweb's parameter names are as last known and unverified, like the selectors. If Immoweb ignores one, the crawler's own check still drops what doesn't match; it just reads more pages to find the matches.
 
 **Unverified.** When this was set up, Immoweb's Cloudflare refused every automated request from a datacenter IP, robots.txt included (HTTP 403, "Just a moment…"). So the selectors (`article.card--result`, `.card--result__price`, `.card__information--property`, `.card__information--locality`, `a.pagination__link--next`) follow Immoweb's last known markup and are not checked against the live site. On the server, look at the first pass in `logs/crawler.log`:
 
@@ -199,6 +235,15 @@ python -m property_crawler.purge --yes    # delete them
 ```
 
 It deletes from `PINECONE_INDEX_NAME`, in the default namespace, and can't be undone.
+
+Listings stored before a [filter](#filters) existed, or before it changed, are cleaned up as passes see them again. To clean up all of them at once:
+
+```bash
+python -m property_crawler.purge --filters          # dry run: how many stored listings don't match
+python -m property_crawler.purge --filters --yes    # delete their vectors and listings rows
+```
+
+Each listing is judged by its site's filters in `sites.json`, or by the shared filters if its site is no longer crawled.
 
 ## Settings
 

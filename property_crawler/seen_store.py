@@ -69,6 +69,21 @@ class SeenStore:
                )"""
         )
         self._conn.execute("CREATE INDEX IF NOT EXISTS crawl_runs_started ON crawl_runs (started_at)")
+        # Listings that didn't match their site's filters: not in `listings` (so other apps never
+        # see them), but remembered so paging knows they were seen, until they change or the
+        # filters do (`filters` is the filters' fingerprint)
+        self._conn.execute(
+            """CREATE TABLE IF NOT EXISTS filtered_out (
+                   id TEXT PRIMARY KEY,
+                   site TEXT NOT NULL,
+                   content_hash TEXT NOT NULL,
+                   filters TEXT NOT NULL,
+                   reason TEXT NOT NULL,
+                   last_seen TEXT NOT NULL
+               )"""
+        )
+        if "filtered_out" not in {row[1] for row in self._conn.execute("PRAGMA table_info(crawl_run_sites)")}:
+            self._conn.execute("ALTER TABLE crawl_run_sites ADD COLUMN filtered_out INTEGER NOT NULL DEFAULT 0")
         if "trigger" not in {row[1] for row in self._conn.execute("PRAGMA table_info(crawl_runs)")}:
             # What started the pass: schedule | once (python -m property_crawler.main --once) | request (my-stats)
             self._conn.execute("ALTER TABLE crawl_runs ADD COLUMN trigger TEXT NOT NULL DEFAULT 'schedule'")
@@ -122,9 +137,11 @@ class SeenStore:
         self._conn.execute("UPDATE crawl_runs SET finished_at = ?, status = ?, error = ? WHERE id = ?",
                            (finished.isoformat(timespec="seconds"), status, error, run_id))
         self._conn.executemany(
-            """INSERT OR REPLACE INTO crawl_run_sites (run_id, site, status, pages, found, new, indexed, detail)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            [(run_id, r.site, r.status, r.pages, r.found, r.new, r.indexed, r.detail) for r in sites],
+            """INSERT OR REPLACE INTO crawl_run_sites
+                   (run_id, site, status, pages, found, new, indexed, detail, filtered_out)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            [(run_id, r.site, r.status, r.pages, r.found, r.new, r.indexed, r.detail,
+              getattr(r, "filtered_out", 0)) for r in sites],
         )
         self._conn.commit()
 
@@ -136,7 +153,7 @@ class SeenStore:
                 "SELECT * FROM crawl_runs ORDER BY id DESC LIMIT ?", (limit,))]
             for run in runs:
                 run["sites"] = [dict(r) for r in self._conn.execute(
-                    "SELECT site, status, pages, found, new, indexed, detail FROM crawl_run_sites "
+                    "SELECT site, status, pages, found, new, indexed, filtered_out, detail FROM crawl_run_sites "
                     "WHERE run_id = ? ORDER BY site", (run["id"],))]
         finally:
             self._conn.row_factory = None
@@ -242,6 +259,68 @@ class SeenStore:
                    duplicate_of = excluded.duplicate_of""",
             rows,
         )
+        self._conn.commit()
+
+    # --- filtered out ----------------------------------------------------------
+
+    def unseen_filtered_out(self, listings: list[Listing], filters: str) -> list[Listing]:
+        """Non-matching listings not yet recorded as such with these filters (or changed since)."""
+        fresh = []
+        for listing in listings:
+            row = self._conn.execute("SELECT content_hash, filters FROM filtered_out WHERE id = ?",
+                                     (listing.id,)).fetchone()
+            if row is None or row != (listing.content_hash(), filters):
+                fresh.append(listing)
+        return fresh
+
+    def record_filtered_out(self, rejected: list[tuple[Listing, str]], filters: str,
+                            when: str | None = None) -> None:
+        """
+        Remember non-matching listings (listing, reason) and take them out of `listings`, where
+        they may be from before the filter existed or from before they stopped matching. A
+        listing elsewhere marked as their duplicate is reset, so the next pass indexes it.
+        """
+        if not rejected:
+            return
+        when = when or utc_now()
+        ids = [l.id for l, _ in rejected]
+        self._conn.executemany(
+            """INSERT INTO filtered_out (id, site, content_hash, filters, reason, last_seen)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(id) DO UPDATE SET content_hash = excluded.content_hash,
+                   filters = excluded.filters, reason = excluded.reason, last_seen = excluded.last_seen""",
+            [(l.id, l.site, l.content_hash(), filters, reason, when) for l, reason in rejected],
+        )
+        self.delete_listings(ids)   # commits
+
+    def clear_filtered_out(self, listings: list[Listing]) -> None:
+        """These listings match again (the filters or the listing changed)."""
+        if listings:
+            self._conn.executemany("DELETE FROM filtered_out WHERE id = ?", [(l.id,) for l in listings])
+            self._conn.commit()
+
+    def filtered_out_count(self, site: str | None = None) -> int:
+        if site:
+            return self._conn.execute("SELECT COUNT(*) FROM filtered_out WHERE site = ?", (site,)).fetchone()[0]
+        return self._conn.execute("SELECT COUNT(*) FROM filtered_out").fetchone()[0]
+
+    def stored_listings(self) -> list[dict]:
+        """Every row of `listings` with the fields the filters look at (for purge --filters)."""
+        self._conn.row_factory = sqlite3.Row
+        try:
+            return [dict(r) for r in self._conn.execute(
+                "SELECT id, site, url, city, price, rooms, area, property_type FROM listings")]
+        finally:
+            self._conn.row_factory = None
+
+    def delete_listings(self, ids: list[str]) -> None:
+        """Take rows out of `listings` (their duplicates are reset, as in record_filtered_out)."""
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            marks = ",".join("?" * len(chunk))
+            self._conn.execute(f"DELETE FROM listings WHERE id IN ({marks})", chunk)
+            self._conn.execute(f"UPDATE listings SET duplicate_of = NULL, content_hash = '' "
+                               f"WHERE duplicate_of IN ({marks})", chunk)
         self._conn.commit()
 
     def seen_again(self, listings: list[Listing], when: str | None = None) -> None:
