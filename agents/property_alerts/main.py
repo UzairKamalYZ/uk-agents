@@ -4,6 +4,7 @@ agents/property_alerts/main.py — entry point for the property alert monitor.
 Run from the project root:
     python -m agents.property_alerts.main           # keeps watching
     python -m agents.property_alerts.main --once    # one check, then exit
+    python -m agents.property_alerts.main --report  # how today's listings fare against the filter
 
 Runs on the project's existing .env: PINECONE_API_KEY, PINECONE_INDEX_NAME and
 TELEGRAM_BOT_TOKEN. Alerts go to the Telegram chat that last talked to the bot (from
@@ -44,13 +45,15 @@ def main(argv: list[str] | None = None) -> None:
         producer = TelegramProducer()
         monitor = PropertyAlertMonitor(send=producer.send)
     except ValueError as exc:
-        if "--once" in argv:
+        if "--once" in argv or "--report" in argv:
             sys.exit(f"[property_alerts] configuration error: {exc}")
         logger.error("[property_alerts] not configured, staying idle until stopped: %s", exc)
         run_service(_Idle(), "property_alerts")
         return
     try:
-        if "--once" in argv:
+        if "--report" in argv:
+            print(monitor.report())
+        elif "--once" in argv:
             monitor.check()
         else:
             run_service(monitor, "property_alerts")

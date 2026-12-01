@@ -789,7 +789,7 @@ Example `MAIL_ACCOUNTS` value:
 
 ### Property Alerts
 
-`python -m agents.property_alerts.main` (add `--once` for a single check) sends a greeting to the Telegram chat each time it starts ("I'm your Property Alert Agent…", with the filter it watches for), then checks the Pinecone index every `PROPERTY_ALERT_INTERVAL_MINUTES`. Listing ids it has never seen are fetched and filtered; matches are sent as one Telegram message — a single listing in full, or the number of new matches with the cheapest one in full — together with how many matched today. The first run only records what is already in the index, so the backlog is not alerted. A failed send is retried on the next check.
+`python -m agents.property_alerts.main` (add `--once` for a single check) sends a greeting to the Telegram chat each time it starts ("I'm your Property Alert Agent…", with the filter it watches for), then checks the Pinecone index every `PROPERTY_ALERT_INTERVAL_MINUTES`. Listing ids it has never seen are fetched and filtered; matches are sent as one Telegram message — a single listing in full, or the number of new matches with the cheapest one in full — together with how many matched today. On its first run, listings indexed before today are recorded without an alert (no flood from the backlog); today's are checked like new ones. The type is read from the listing's type field in English, Dutch or French ("Appartement", "Woning", "Maison"…), else its title or text; a city matches by name, district ("Borgerhout", "Gentbrugge") or postcode. `--report` prints how today's listings fared against the filter — how many matched, and why the rest did not — to diagnose a quiet day. A failed send is retried on the next check.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -911,6 +911,7 @@ Watches the Pinecone index the crawler fills and pushes new listings that match 
 ```bash
 python -m agents.property_alerts.main          # keeps watching
 python -m agents.property_alerts.main --once   # one check, then exit
+python -m agents.property_alerts.main --report # today's listings: matched, or why not
 ```
 
 Runs on the existing `.env` settings (`PINECONE_API_KEY`, `PINECONE_INDEX_NAME`, `TELEGRAM_BOT_TOKEN`); every `PROPERTY_ALERT_*` setting is optional. Alerts go to the Telegram chat that last talked to the bot — until someone has, the greeting and alerts wait and are sent once a chat exists. `deployment/deploy.sh` and `run-all.sh` run it by default.

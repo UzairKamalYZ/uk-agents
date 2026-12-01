@@ -37,15 +37,33 @@ class AlertStore:
     def is_baselined(self) -> bool:
         """Whether the listings already in the index have been recorded (the first check)."""
         with self._lock:
-            return self._conn.execute("SELECT 1 FROM meta WHERE key = 'baselined'").fetchone() is not None
+            return self._conn.execute(
+                "SELECT 1 FROM meta WHERE key = ?", (self._BASELINE_KEY,)).fetchone() is not None
+
+    _BASELINE_KEY = "baseline_v2"
+
+    def forget_old_baseline(self) -> int:
+        """The first version's baseline marked every listing in the index as seen, today's too,
+        so they were never alerted. Forget those ids (alerted matches stay) so the baseline is
+        made again, the new way. Returns how many ids were forgotten."""
+        with self._lock, self._conn:
+            row = self._conn.execute("SELECT value FROM meta WHERE key = 'baselined'").fetchone()
+            if row is None:
+                return 0
+            forgotten = self._conn.execute(
+                "DELETE FROM seen WHERE first_seen = ? AND id NOT IN (SELECT id FROM matches)", (row[0],)
+            ).rowcount
+            self._conn.execute("DELETE FROM meta WHERE key = 'baselined'")
+            return forgotten
 
     def baseline(self, ids: list[str], when: str | None = None) -> None:
-        """First check: everything already in the index counts as seen, without an alert."""
+        """First check: these listings (older than today) count as seen, without an alert."""
         when = when or utc_now()
         with self._lock, self._conn:
             self._conn.executemany("INSERT OR IGNORE INTO seen (id, first_seen) VALUES (?, ?)",
                                    [(i, when) for i in ids])
-            self._conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('baselined', ?)", (when,))
+            self._conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                               (self._BASELINE_KEY, when))
 
     def seen_ids(self) -> set[str]:
         with self._lock:

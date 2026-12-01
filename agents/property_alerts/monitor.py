@@ -7,11 +7,13 @@ On start it sends a greeting, then every PROPERTY_ALERT_INTERVAL_MINUTES:
   3. send ONE Telegram message: a single match in full, or the count of new matches
      (and of today's) with the cheapest one in full.
 
-The first check only records what is already in the index — no alert for the backlog.
+The first check records the listings indexed before today as seen — no alert for the
+backlog — and checks today's against the filter like new ones.
 A match is kept until its alert is delivered, so a failed send is retried next check.
 """
 import logging
 import threading
+from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -119,10 +121,7 @@ class PropertyAlertMonitor:
         """One check of the index; returns how many matches were alerted."""
         ids = self._source.list_ids()
         if not self._store.is_baselined():
-            self._store.baseline(ids)
-            logger.info("[property_alerts] first check: %d listings already in the index — "
-                        "alerting only on listings added from now on", len(ids))
-            return 0
+            self._baseline(ids)
 
         seen = self._store.seen_ids()
         new_ids = [i for i in ids if i not in seen]
@@ -132,6 +131,37 @@ class PropertyAlertMonitor:
             self._store.record(new_ids, matches)
             logger.info("[property_alerts] %d new listing(s) in the index, %d match", len(new_ids), len(matches))
         return self._deliver()
+
+    def _baseline(self, ids: list[str]) -> None:
+        """First check: listings indexed before today count as seen (no alert for the backlog);
+        today's are left as new, so the next step alerts the ones that match."""
+        forgotten = self._store.forget_old_baseline()
+        seen = self._store.seen_ids()
+        candidates = [i for i in ids if i not in seen]
+        since = self._start_of_today_utc()
+        listings = self._source.fetch(candidates)
+        today = {i for i, meta in listings.items() if str(meta.get("crawled_at") or "") >= since}
+        self._store.baseline([i for i in candidates if i not in today])
+        logger.info("[property_alerts] first check%s: %d listings in the index, %d of them indexed "
+                    "today — those are checked against the filter, older ones are not alerted",
+                    " (redone)" if forgotten else "", len(ids), len(today))
+
+    def report(self) -> str:
+        """How today's listings fare against the filter: matched, or why not — a diagnosis."""
+        since = self._start_of_today_utc()
+        listings = self._source.fetch(self._source.list_ids())
+        today = {i: m for i, m in listings.items() if str(m.get("crawled_at") or "") >= since}
+        reasons = Counter(self._filter.reject_reason(m) or "matched" for m in today.values())
+        lines = [f"Filter: {self._filter.describe()}",
+                 f"Listings in the index: {len(listings)}, indexed today: {len(today)}"]
+        lines += [f"  {reason:<12} {count}" for reason, count in reasons.most_common()]
+        for reason, key in (("type", "type"), ("city", "city"), ("bedrooms", "rooms")):
+            values = Counter(str(m.get(key)) for m in today.values()
+                             if self._filter.reject_reason(m) == reason)
+            if values:
+                lines.append(f"Rejected for {reason}, most common {key} values: "
+                             + ", ".join(f"{v} ({n})" for v, n in values.most_common(10)))
+        return "\n".join(lines)
 
     def _deliver(self) -> int:
         pending = self._store.pending()

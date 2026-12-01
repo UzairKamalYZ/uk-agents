@@ -31,7 +31,7 @@ def test_default_filter_matches_a_three_bed_apartment_in_a_brussels_commune():
 @pytest.mark.parametrize("overrides", [
     {"rooms": 2.0}, {"rooms": 4.0}, {"rooms": None},
     {"price": 2100.0}, {"price": None},
-    {"city": "Leuven"}, {"city": None},
+    {"city": "Leuven", "postcode": "3000"}, {"city": None, "postcode": None},
     {"type": "Garage"}, {"type": "Studio"},
     {"availability": "rented"},
 ])
@@ -44,6 +44,50 @@ def test_filter_accepts_other_spellings_of_a_city_and_house_like_types():
     assert DEFAULT.matches(listing(city="Antwerpen", type="House"))
     assert DEFAULT.matches(listing(city="Bruxelles"))
     assert DEFAULT.matches(listing(price=2000))
+
+
+@pytest.mark.parametrize("site_type", ["Appartement", "appartement / flat", "Duplex", "Penthouse"])
+def test_site_specific_apartment_words_match(site_type):
+    assert DEFAULT.matches(listing(type=site_type))
+
+
+@pytest.mark.parametrize("site_type", ["Woning", "Maison", "Huis", "Herenhuis", "Rijwoning"])
+def test_site_specific_house_words_match(site_type):
+    assert DEFAULT.matches(listing(type=site_type))
+
+
+def test_type_comes_from_the_title_or_text_when_the_listing_has_none():
+    assert DEFAULT.matches(listing(type=None, title="Spacious appartement with terrace"))
+    assert DEFAULT.matches(listing(type=None, title="", text="Lovely house for rent in Gent."))
+    assert not DEFAULT.matches(listing(type=None, title="Nice place", text="Property for rent."))
+
+
+def test_a_type_the_alerts_dont_cover_is_rejected_even_if_the_title_says_house():
+    assert not DEFAULT.matches(listing(type="Studio", title="Studio in a town house"))
+
+
+@pytest.mark.parametrize("city, postcode", [
+    ("Antwerpen-Berchem", None), ("Borgerhout", None), ("Gentbrugge", None),
+    ("Bruxelles 1000", None), ("Gent (Sint-Amandsberg)", None), ("Some street name", "2018"),
+    ("Malines", None), ("Nossegem", None),
+])
+def test_city_districts_other_spellings_and_postcodes_match(city, postcode):
+    assert DEFAULT.matches(listing(city=city, postcode=postcode))
+
+
+def test_a_city_that_only_starts_like_a_configured_one_does_not_match():
+    assert not DEFAULT.matches(listing(city="Gentinnes", postcode="1450"))
+
+
+def test_bedrooms_come_from_the_text_when_rooms_is_missing():
+    assert DEFAULT.matches(listing(rooms=None, title="Apartment with 3 slaapkamers"))
+    assert not DEFAULT.matches(listing(rooms=None, title="Apartment with 2 chambres"))
+
+
+def test_reject_reason_names_the_failing_criterion():
+    assert DEFAULT.reject_reason(listing()) is None
+    assert DEFAULT.reject_reason(listing(price=2500)) == "price"
+    assert DEFAULT.reject_reason(listing(type="Garage")) == "type"
 
 
 def test_filter_types_house_only_rejects_apartments():
@@ -119,6 +163,56 @@ def setup(tmp_path):
                                    alert_filter=DEFAULT, interval_minutes=15, timezone_name="Europe/Brussels")
     yield monitor, source, sent
     monitor.close()
+
+
+TODAY = datetime.now(timezone.utc).isoformat(timespec="seconds")
+LAST_WEEK = "2020-01-01T08:00:00+00:00"
+
+
+def test_first_check_alerts_todays_listings_but_not_the_older_backlog(tmp_path):
+    source = FakeSource({
+        "crawl-old": listing(crawled_at=LAST_WEEK, url="https://example.test/old"),
+        "crawl-today": listing(crawled_at=TODAY, url="https://example.test/today"),
+        "crawl-today-2bed": listing(crawled_at=TODAY, rooms=2.0),
+    })
+    sent: list[str] = []
+    with PropertyAlertMonitor(send=sent.append, source=source, store=AlertStore(tmp_path / "a.db"),
+                              alert_filter=DEFAULT, interval_minutes=15) as monitor:
+        assert monitor.check() == 1
+        assert "https://example.test/today" in sent[0]
+        assert monitor.check() == 0
+
+
+def test_a_first_version_baseline_is_redone_so_todays_listings_are_alerted(tmp_path):
+    store = AlertStore(tmp_path / "a.db")
+    # what the first version stored: every id seen, at the baseline time, and no matches
+    with store._conn:
+        store._conn.executemany("INSERT INTO seen (id, first_seen) VALUES (?, ?)",
+                                [("crawl-old", TODAY), ("crawl-today", TODAY)])
+        store._conn.execute("INSERT INTO meta (key, value) VALUES ('baselined', ?)", (TODAY,))
+    source = FakeSource({"crawl-old": listing(crawled_at=LAST_WEEK),
+                         "crawl-today": listing(crawled_at=TODAY, url="https://example.test/today")})
+    sent: list[str] = []
+    with PropertyAlertMonitor(send=sent.append, source=source, store=store,
+                              alert_filter=DEFAULT, interval_minutes=15) as monitor:
+        assert monitor.check() == 1
+        assert "https://example.test/today" in sent[0]
+        assert monitor.check() == 0
+
+
+def test_report_counts_todays_listings_by_outcome(tmp_path):
+    source = FakeSource({
+        "crawl-a": listing(crawled_at=TODAY),
+        "crawl-b": listing(crawled_at=TODAY, type="Garage"),
+        "crawl-c": listing(crawled_at=TODAY, price=5000),
+        "crawl-d": listing(crawled_at=LAST_WEEK),
+    })
+    with PropertyAlertMonitor(send=lambda t: None, source=source, store=AlertStore(tmp_path / "a.db"),
+                              alert_filter=DEFAULT, interval_minutes=15) as monitor:
+        report = monitor.report()
+    assert "Listings in the index: 4, indexed today: 3" in report
+    assert "matched      1" in report and "type         1" in report and "price        1" in report
+    assert "Garage (1)" in report
 
 
 def test_first_check_records_the_backlog_without_alerting(setup):

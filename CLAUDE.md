@@ -172,7 +172,7 @@ python -m clients.streamlit.main    # Streamlit UI, port 8501 (start REST first)
 python -m clients.cron.main         # cron job, every 30 min
 python -m agents.whatsapp.main      # WhatsApp group listener (standalone)
 python -m agents.mails.main         # mail digest monitor (standalone)
-python -m agents.property_alerts.main  # new matching listings → Telegram (standalone; --once for one check)
+python -m agents.property_alerts.main  # new matching listings → Telegram (standalone; --once one check, --report today's listings vs the filter)
 python -m property_crawler.main     # property crawler, 04:30 + 13:00 Brussels time (separate package; --once for one pass now)
 ```
 
