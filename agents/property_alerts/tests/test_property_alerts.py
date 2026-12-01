@@ -213,9 +213,44 @@ def test_producer_error_never_contains_the_token():
     assert "SECRET" not in str(info.value)
 
 
-def test_producer_needs_a_chat_id():
-    with pytest.raises(ValueError, match="PROPERTY_ALERT_TELEGRAM_CHAT_ID"):
-        TelegramProducer(token="T", chat_id="")
+def test_producer_needs_the_bot_token():
+    with pytest.raises(ValueError, match="TELEGRAM_BOT_TOKEN"):
+        TelegramProducer(token="", chat_id="42")
+
+
+def _sessions_db(path, turns):
+    """A real SESSION_DB_FILE, written by the project's SessionManager."""
+    from langchain_core.messages import AIMessage, HumanMessage
+    from core.src.model.session_manager import SessionManager
+    store = SessionManager(path)
+    for agent, session_id in turns:
+        store.append(agent, session_id, [HumanMessage(content="hi"), AIMessage(content="hello")])
+    store.close()
+    return path
+
+
+def test_producer_sends_to_the_telegram_chat_that_last_talked_to_the_bot(tmp_path):
+    db = _sessions_db(tmp_path / "sessions.db", [
+        ("orchestrator", "111"),                                       # older Telegram chat
+        ("orchestrator", "-100222"),                                   # latest Telegram chat (a group)
+        ("orchestrator", "6f1c2b9e-4d3a-4c55-9a77-0d3e8f1b2c3d"),      # a REST / Streamlit session
+        ("property_agent", "999"),                                     # an agent's own history
+    ])
+    session = MagicMock()
+    session.post.return_value.json.return_value = {"ok": True}
+    TelegramProducer(token="T", chat_id="", session_db=db, session=session).send("hello")
+    assert session.post.call_args.kwargs["json"]["chat_id"] == "-100222"
+
+
+def test_a_configured_chat_id_wins(tmp_path):
+    db = _sessions_db(tmp_path / "sessions.db", [("orchestrator", "111")])
+    assert TelegramProducer(token="T", chat_id="42", session_db=db).chat_id() == "42"
+
+
+def test_producer_without_any_chat_raises_so_the_alert_waits(tmp_path):
+    producer = TelegramProducer(token="T", chat_id="", session_db=tmp_path / "missing.db")
+    with pytest.raises(TelegramDeliveryError, match="send the bot a message"):
+        producer.send("hello")
 
 
 # --- entrypoint --------------------------------------------------------------
@@ -228,7 +263,7 @@ def test_source_needs_pinecone_settings(monkeypatch):
 
 def test_unconfigured_service_stays_idle_instead_of_exiting(monkeypatch):
     from agents.property_alerts import main as entry
-    monkeypatch.setattr("agents.property_alerts.telegram_producer.Config.PROPERTY_ALERT_TELEGRAM_CHAT_ID", "")
+    monkeypatch.setattr("agents.property_alerts.telegram_producer.Config.TELEGRAM_BOT_TOKEN", "")
     services = []
     monkeypatch.setattr(entry, "run_service", lambda service, name: services.append(service))
     entry.main([])
@@ -237,7 +272,7 @@ def test_unconfigured_service_stays_idle_instead_of_exiting(monkeypatch):
 
 def test_unconfigured_once_exits(monkeypatch):
     from agents.property_alerts import main as entry
-    monkeypatch.setattr("agents.property_alerts.telegram_producer.Config.PROPERTY_ALERT_TELEGRAM_CHAT_ID", "")
+    monkeypatch.setattr("agents.property_alerts.telegram_producer.Config.TELEGRAM_BOT_TOKEN", "")
     with pytest.raises(SystemExit):
         entry.main(["--once"])
 
@@ -261,3 +296,21 @@ def test_a_failed_greeting_does_not_stop_the_monitor(tmp_path):
                               alert_filter=DEFAULT, interval_minutes=15) as monitor:
         monitor.stop()
         monitor.start()   # no exception
+
+
+def test_greeting_is_retried_until_delivered(tmp_path):
+    attempts: list[str] = []
+
+    def no_chat_at_first(text):
+        attempts.append(text)
+        if len(attempts) == 1:
+            raise TelegramDeliveryError("no Telegram chat yet")
+
+    monitor = PropertyAlertMonitor(send=no_chat_at_first, source=FakeSource({}),
+                                   store=AlertStore(tmp_path / "a.db"), alert_filter=DEFAULT,
+                                   interval_minutes=15)
+    monitor._stopped.wait = lambda timeout: monitor.stop()   # one loop iteration
+    monitor.start()
+    monitor.close()
+    greetings = [t for t in attempts if "Property Alert Agent" in t]
+    assert len(greetings) == 2          # failed at start, delivered on the next check

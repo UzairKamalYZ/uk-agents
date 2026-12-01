@@ -5,8 +5,9 @@ Run from the project root:
     python -m agents.property_alerts.main           # keeps watching
     python -m agents.property_alerts.main --once    # one check, then exit
 
-Needs PINECONE_API_KEY, PINECONE_INDEX_NAME, TELEGRAM_BOT_TOKEN and
-PROPERTY_ALERT_TELEGRAM_CHAT_ID in .env; the PROPERTY_ALERT_* filter settings are optional.
+Runs on the project's existing .env: PINECONE_API_KEY, PINECONE_INDEX_NAME and
+TELEGRAM_BOT_TOKEN. Alerts go to the Telegram chat that last talked to the bot (from
+SESSION_DB_FILE); every PROPERTY_ALERT_* setting is an optional override.
 """
 import logging
 import sys

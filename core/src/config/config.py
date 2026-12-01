@@ -133,8 +133,8 @@ class Config:
     # Property alerts (python -m agents.property_alerts.main) — watches the crawler's
     # Pinecone index (PINECONE_*) and pushes new matching listings to Telegram
     # ---------------------------------------------------------------------------
-    # Chat that receives the alerts. Send the bot a message, then read "chat":{"id":…}
-    # from https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getUpdates
+    # Optional: chat that receives the alerts. Empty → the Telegram chat that last talked
+    # to the bot, read from SESSION_DB_FILE (agents/property_alerts/telegram_producer.py)
     PROPERTY_ALERT_TELEGRAM_CHAT_ID = os.getenv("PROPERTY_ALERT_TELEGRAM_CHAT_ID", "")
     # Filter: types (house, apartment or both), bedrooms, max price, cities (comma-separated)
     PROPERTY_ALERT_TYPES        = os.getenv("PROPERTY_ALERT_TYPES") or "house,apartment"

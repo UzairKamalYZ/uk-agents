@@ -793,7 +793,7 @@ Example `MAIL_ACCOUNTS` value:
 
 | Variable | Default | Description |
 |---|---|---|
-| `PROPERTY_ALERT_TELEGRAM_CHAT_ID` | — | Chat that receives the alerts (send the bot a message, then read `chat.id` from `https://api.telegram.org/bot<token>/getUpdates`) |
+| `PROPERTY_ALERT_TELEGRAM_CHAT_ID` | _(empty)_ | Chat that receives the alerts. Empty → the Telegram chat that last talked to the bot (from `SESSION_DB_FILE`), so it is normally left out |
 | `PROPERTY_ALERT_TYPES` | `house,apartment` | `house`, `apartment` or `both` (house includes villas and bungalows) |
 | `PROPERTY_ALERT_BEDROOMS` | `3` | Exact bedroom count; empty → any |
 | `PROPERTY_ALERT_MAX_PRICE` | `2000` | Maximum price, inclusive; empty → any |
@@ -913,7 +913,7 @@ python -m agents.property_alerts.main          # keeps watching
 python -m agents.property_alerts.main --once   # one check, then exit
 ```
 
-Requires `PINECONE_API_KEY`, `PINECONE_INDEX_NAME`, `TELEGRAM_BOT_TOKEN` and `PROPERTY_ALERT_TELEGRAM_CHAT_ID`. `deployment/deploy.sh` and `run-all.sh` run it by default; without `PROPERTY_ALERT_TELEGRAM_CHAT_ID` it logs a configuration error and stays idle.
+Runs on the existing `.env` settings (`PINECONE_API_KEY`, `PINECONE_INDEX_NAME`, `TELEGRAM_BOT_TOKEN`); every `PROPERTY_ALERT_*` setting is optional. Alerts go to the Telegram chat that last talked to the bot — until someone has, the greeting and alerts wait and are sent once a chat exists. `deployment/deploy.sh` and `run-all.sh` run it by default.
 
 ### Deploying to a server
 

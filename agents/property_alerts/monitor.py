@@ -106,6 +106,7 @@ class PropertyAlertMonitor:
         self._interval = 60 * (interval_minutes or Config.PROPERTY_ALERT_INTERVAL_MINUTES)
         self._tz = ZoneInfo(timezone_name or Config.PROPERTY_ALERT_TIMEZONE)
         self._stopped = threading.Event()
+        self._greeted = False
 
     # ------------------------------------------------------------------
 
@@ -149,19 +150,26 @@ class PropertyAlertMonitor:
 
     # ------------------------------------------------------------------
 
-    def greet(self) -> None:
-        """Tell the user the service is up; a failed send is logged, never fatal."""
+    def greet(self) -> bool:
+        """Tell the user the service is up; a failed send is logged (and retried by start())."""
         try:
             self._send(format_greeting(self._filter.describe(), self._interval // 60))
         except Exception as exc:
-            logger.warning("[property_alerts] could not send the start-up greeting: %s", exc)
+            logger.warning("[property_alerts] could not send the start-up greeting, "
+                           "trying again next check: %s", exc)
+            return False
+        self._greeted = True
+        return True
 
     def start(self) -> None:
-        """Greet, check now, then every interval, until stop()."""
+        """Greet, check now, then every interval, until stop(). The greeting is retried each
+        check until it is delivered (e.g. once someone has messaged the bot)."""
         logger.info("[property_alerts] watching for: %s — every %d min",
                     self._filter.describe(), self._interval // 60)
         self.greet()
         while not self._stopped.is_set():
+            if not self._greeted:
+                self.greet()
             try:
                 self.check()
             except ValueError:

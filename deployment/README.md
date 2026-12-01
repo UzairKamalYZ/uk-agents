@@ -9,7 +9,7 @@ It starts four services:
 | REST API | `uv run python -m clients.rest.main` | `http://<host>:8000` |
 | Telegram bot | `uv run python -m clients.telegram.main` | your bot, in Telegram |
 | Streamlit UI | `uv run python -m clients.streamlit.main` | `http://<host>:8501` |
-| Property alerts | `uv run python -m agents.property_alerts.main` | — (new matching listings in Pinecone → Telegram every 15 min; needs `PROPERTY_ALERT_TELEGRAM_CHAT_ID`) |
+| Property alerts | `uv run python -m agents.property_alerts.main` | — (new matching listings in Pinecone → Telegram every 15 min, to the chat that last talked to the bot) |
 | Property crawler | `uv run python -m property_crawler.main` | — (fills Pinecone at 04:30 and 13:00 Brussels time; see [property_crawler/README.md](../property_crawler/README.md)) |
 
 Then, every minute, it:
@@ -132,7 +132,7 @@ Environment variables for `deploy.sh`; all optional.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DEPLOY_SERVICES` | `rest telegram streamlit crawler property_alerts` | Which services to run. `crawler` is the property crawler and `property_alerts` the Telegram property alerts (without `PROPERTY_ALERT_TELEGRAM_CHAT_ID` it logs a configuration error and stays idle); every other name is a folder in `clients/`, so a new client is deployed by adding its name here (e.g. `"rest telegram streamlit crawler cron"`) |
+| `DEPLOY_SERVICES` | `rest telegram streamlit crawler property_alerts` | Which services to run. `crawler` is the property crawler and `property_alerts` the Telegram property alerts; every other name is a folder in `clients/`, so a new client is deployed by adding its name here (e.g. `"rest telegram streamlit crawler cron"`) |
 | `DEPLOY_BRANCH` | `main` | Branch to follow; the checkout must be on it |
 | `DEPLOY_REMOTE` | `origin` | Git remote to fetch from |
 | `DEPLOY_POLL_SECONDS` | `60` | How often to check GitHub and the services |
