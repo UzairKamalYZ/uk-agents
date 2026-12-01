@@ -144,17 +144,24 @@ class AlertFilter:
             keys.append(next((k for k, names in CITY_ALIASES.items() if name == k or name in names), name))
         return keys
 
-    def _city_matches(self, listing: dict) -> bool:
+    def city_of(self, listing: dict) -> str | None:
+        """The configured city a listing is in, as configured ('Ghent' for 'Gentbrugge' or
+        9050), or None. With no cities configured: the listing's own city."""
+        if not self.cities:
+            return str(listing.get("city") or "").strip() or None
         city = normalise(str(listing.get("city") or ""))
         postcode = str(listing.get("postcode") or "").strip()
-        for key in self._city_keys():
+        for configured, key in zip(self.cities, self._city_keys()):
             names = CITY_ALIASES.get(key, set()) | {key}
             # "antwerpen", "antwerpen-berchem", "bruxelles 1000", "gent (sint-amandsberg)"
             if city and any(re.match(rf"{re.escape(n)}(?![a-z])", city) for n in names):
-                return True
+                return configured
             if postcode and postcode in CITY_POSTCODES.get(key, set()):
-                return True
-        return False
+                return configured
+        return None
+
+    def _city_matches(self, listing: dict) -> bool:
+        return self.city_of(listing) is not None
 
     def reject_reason(self, listing: dict) -> str | None:
         """Why a listing is not alerted ('type', 'bedrooms', 'price', 'city', 'availability'),

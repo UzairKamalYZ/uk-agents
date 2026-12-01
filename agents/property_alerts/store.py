@@ -93,6 +93,14 @@ class AlertStore:
         with self._lock, self._conn:
             self._conn.executemany("UPDATE matches SET alerted_at = ? WHERE id = ?", [(when, i) for i in ids])
 
+    def found_since(self, since_utc: str) -> list[dict]:
+        """Metadata of the matches found at or after this UTC ISO time (the start of the local day)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT metadata FROM matches WHERE found_at >= ?", (since_utc,)
+            ).fetchall()
+        return [json.loads(meta) for (meta,) in rows]
+
     def count_found_since(self, since_utc: str) -> int:
         """Matches found at or after this UTC ISO time (the start of the local day)."""
         with self._lock:

@@ -229,9 +229,10 @@ def test_a_new_matching_listing_is_alerted_once(setup):
     source.listings["crawl-skip"] = listing(rooms=1.0, url="https://example.test/skip")
     assert monitor.check() == 1
     assert len(sent) == 1
-    assert "New listing matching your search" in sent[0]
+    assert "1 new listing matches your search" in sent[0]
+    assert "📍 Brussels: 1 new listing\n" in sent[0]
     assert "https://example.test/new" in sent[0]
-    assert "1 matching listing found today" in sent[0]
+    assert "Found today: 1 (Brussels 1)" in sent[0]
     assert monitor.check() == 0
     assert len(sent) == 1
 
@@ -244,9 +245,33 @@ def test_many_new_listings_send_the_count_and_the_cheapest(setup):
     monitor.check()
     assert len(sent) == 1
     assert "3 new listings match your search" in sent[0]
+    assert "📍 Brussels: 3 new listings · the cheapest:" in sent[0]
     assert "https://example.test/1200" in sent[0]
     assert "https://example.test/1900" not in sent[0]
-    assert "3 matching listings found today" in sent[0]
+    assert "Found today: 3 (Brussels 3)" in sent[0]
+
+
+def test_the_alert_gives_each_city_its_count_and_cheapest_and_a_zero_for_the_rest(setup):
+    monitor, source, sent = setup
+    monitor.check()
+    source.listings["crawl-g"] = listing(city="Gent", postcode="9000", url="https://example.test/ghent")
+    for n, price in enumerate([1800, 1300, 1600]):
+        source.listings[f"crawl-z{n}"] = listing(city="Zaventem", postcode="1930", price=price,
+                                                 url=f"https://example.test/zaventem-{price}")
+    for n, price in enumerate([1900, 1100, 1500, 1700]):
+        source.listings[f"crawl-a{n}"] = listing(city="Antwerpen", postcode="2000", price=price,
+                                                 url=f"https://example.test/antwerp-{price}")
+    monitor.check()
+    text = sent[0]
+    assert "8 new listings match your search" in text
+    # most listings first, each with its own cheapest
+    assert text.index("📍 Antwerp: 4 new listings · the cheapest:") < text.index("📍 Zaventem: 3 new listings")
+    assert text.index("📍 Zaventem: 3 new listings") < text.index("📍 Ghent: 1 new listing\n")
+    assert "https://example.test/antwerp-1100" in text and "https://example.test/antwerp-1500" not in text
+    assert "https://example.test/zaventem-1300" in text and "https://example.test/zaventem-1600" not in text
+    assert "https://example.test/ghent" in text
+    assert "📍 Brussels: 0 · Mechelen: 0" in text
+    assert "Found today: 8 (Antwerp 4 · Zaventem 3 · Ghent 1)" in text
 
 
 def test_a_failed_delivery_is_retried_next_check(tmp_path):
@@ -275,7 +300,8 @@ def test_today_starts_at_local_midnight(setup):
 
 
 def test_format_alert_shows_details():
-    text = format_alert([listing()], 1, DEFAULT.describe())
+    text = format_alert({"Brussels": [listing()]}, {"Brussels": 1}, ["Brussels", "Ghent"], DEFAULT.describe())
+    assert "📍 Ghent: 0" in text
     assert "Apartment for rent in 1050 Ixelles" in text
     assert "3 bed · 95 m² · 1,450 EUR" in text
     assert "Brussels, Antwerp" in text
