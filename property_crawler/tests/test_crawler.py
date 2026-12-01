@@ -930,6 +930,24 @@ def test_vector_index_checks_an_existing_index_before_using_it():
     client.create_index.assert_not_called()
 
 
+def test_vector_index_lists_ids_from_new_and_old_pinecone_pages():
+    from types import SimpleNamespace
+    index = _vector_index()
+    # pinecone ≥ 9: ListResponse pages with .vectors of ListItem(id=…); older: lists of ids
+    new_page = SimpleNamespace(vectors=[SimpleNamespace(id="crawl-a"), SimpleNamespace(id="123")])
+    index._index.list.return_value = iter([new_page, ["crawl-b", "456"]])
+    assert list(index.list_ids()) == [["crawl-a", "123"], ["crawl-b", "456"]]
+
+
+def test_purge_works_on_new_pinecone_pages():
+    from types import SimpleNamespace
+    index = _vector_index()
+    index._index.list.return_value = iter([
+        SimpleNamespace(vectors=[SimpleNamespace(id="crawl-a"), SimpleNamespace(id="123")])])
+    assert purge(index, delete=True) == 1
+    index._index.delete.assert_called_once_with(ids=["123"])
+
+
 def test_vector_index_needs_pinecone_settings():
     with pytest.raises(ValueError, match="PINECONE"):
         VectorIndex("", "listings", "model")
