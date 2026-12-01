@@ -131,7 +131,7 @@ Environment variables for `deploy.sh`; all optional.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DEPLOY_SERVICES` | `rest telegram streamlit crawler` | Which services to run. `crawler` is the property crawler; every other name is a folder in `clients/`, so a new client is deployed by adding its name here (e.g. `"rest telegram streamlit crawler cron"`) |
+| `DEPLOY_SERVICES` | `rest telegram streamlit crawler` | Which services to run. `crawler` is the property crawler and `property_alerts` the Telegram property alerts (needs `PROPERTY_ALERT_TELEGRAM_CHAT_ID`); every other name is a folder in `clients/`, so a new client is deployed by adding its name here (e.g. `"rest telegram streamlit crawler cron"`) |
 | `DEPLOY_BRANCH` | `main` | Branch to follow; the checkout must be on it |
 | `DEPLOY_REMOTE` | `origin` | Git remote to fetch from |
 | `DEPLOY_POLL_SECONDS` | `60` | How often to check GitHub and the services |

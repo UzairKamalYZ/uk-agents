@@ -40,6 +40,7 @@ uk-agents/
 │   ├── finance/                # Stocks via the `stocks` MCP server
 │   ├── whatsapp/               # WhatsAppAgent + standalone group listener (main.py, Green API)
 │   ├── mails/                  # MailAgent + standalone IMAP digest monitor (main.py)
+│   ├── property_alerts/        # Standalone: new matching listings in Pinecone → Telegram (main.py)
 │   ├── expenditure/            # Expense tracker: SQLite ledger + in-process LangChain tools
 │   └── fbr_tax/                # FBR IRIS filing: Claude Code session + Chrome (runner.py)
 ├── orchestrator/
@@ -147,6 +148,7 @@ All settings live in `.env` at the **project root**; `core/src/config/config.py`
 | `FBR_TAX_DATA_DIR` | per-user data dir `/fbr_tax` | The FBR agent's `filings.db` |
 | `FBR_TAX_MAX_TURNS` | `200` | Tool calls one FBR step may take |
 | `WHATSAPP_*` | — | Green API instance, group id, user name, away message, poll interval |
+| `PROPERTY_ALERT_*` | — | Property alerts: `TELEGRAM_CHAT_ID` (required), `TYPES` (`house,apartment`), `BEDROOMS` (`3`, exact), `MAX_PRICE` (`2000`), `CITIES` (`Brussels,Antwerp,Mechelen,Ghent,Zaventem`), `INTERVAL_MINUTES` (`15`), `TIMEZONE`, `DB_FILE` (per-user data dir) |
 | `MAIL_*` | — | IMAP accounts (JSON), check/summary intervals, digest group, `MAIL_SEEN_DB` |
 | `CRAWLER_*` | — | Property crawler (which listings it keeps — 3+ bedrooms — is the `filters` block in `property_crawler/sites.json`, not an env var): sites file, pass times (`CRAWLER_RUN_AT` 04:30,13:00 in `CRAWLER_TIMEZONE` Europe/Brussels; empty → every `CRAWLER_INTERVAL_MINUTES`), seen-listings DB, headless, timeouts, page delay (8–16 s), back-off after a block (60 min, doubling to 24 h), robots.txt, browser path — read by `property_crawler/settings.py`, not `Config`; see `property_crawler/README.md` |
 | `SBR_WEBDRIVER` | — | Selenium WebDriver URL, read directly by `agents/property/scraping/scrape_se.py` |
@@ -170,6 +172,7 @@ python -m clients.streamlit.main    # Streamlit UI, port 8501 (start REST first)
 python -m clients.cron.main         # cron job, every 30 min
 python -m agents.whatsapp.main      # WhatsApp group listener (standalone)
 python -m agents.mails.main         # mail digest monitor (standalone)
+python -m agents.property_alerts.main  # new matching listings → Telegram (standalone; --once for one check)
 python -m property_crawler.main     # property crawler, 04:30 + 13:00 Brussels time (separate package; --once for one pass now)
 ```
 

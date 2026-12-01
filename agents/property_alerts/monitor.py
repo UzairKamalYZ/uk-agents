@@ -1,0 +1,168 @@
+"""
+agents/property_alerts/monitor.py — watches the crawler's Pinecone index and alerts on Telegram.
+
+Every PROPERTY_ALERT_INTERVAL_MINUTES:
+  1. list the listing ids in the index and keep those never seen before (AlertStore);
+  2. fetch their metadata and keep the ones the AlertFilter matches;
+  3. send ONE Telegram message: a single match in full, or the count of new matches
+     (and of today's) with the cheapest one in full.
+
+The first check only records what is already in the index — no alert for the backlog.
+A match is kept until its alert is delivered, so a failed send is retried next check.
+"""
+import logging
+import threading
+from collections.abc import Callable
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+from core.src.config.config import Config
+from .filters import AlertFilter
+from .source import PineconeListingSource
+from .store import AlertStore
+
+logger = logging.getLogger(__name__)
+
+
+def _fmt_number(value) -> str:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    return f"{number:,.0f}" if number.is_integer() else f"{number:,.2f}"
+
+
+def _price(meta: dict) -> float:
+    try:
+        return float(meta.get("price"))
+    except (TypeError, ValueError):
+        return float("inf")
+
+
+def format_listing(meta: dict) -> str:
+    """A few lines about one listing: what, where, size, price, link."""
+    kind = meta.get("type") or "Property"
+    deal = {"rent": " for rent", "sale": " for sale"}.get(meta.get("deal") or "", "")
+    where = meta.get("city") or "unknown location"
+    if meta.get("postcode"):
+        where = f"{meta['postcode']} {where}"
+    lines = [f"{kind}{deal} in {where}"]
+    if meta.get("title"):
+        lines.append(str(meta["title"]))
+    facts = []
+    if meta.get("rooms") is not None:
+        facts.append(f"{_fmt_number(meta['rooms'])} bed")
+    if meta.get("squareMeters") is not None:
+        facts.append(f"{_fmt_number(meta['squareMeters'])} m²")
+    if meta.get("price") is not None:
+        facts.append(f"{_fmt_number(meta['price'])} {meta.get('currency') or ''}".strip())
+    if facts:
+        lines.append(" · ".join(facts))
+    if meta.get("site"):
+        lines.append(f"Source: {meta['site']}")
+    if meta.get("url"):
+        lines.append(str(meta["url"]))
+    return "\n".join(lines)
+
+
+def format_alert(matches: list[dict], today_count: int, criteria: str) -> str:
+    """matches: metadata of the new matching listings (at least one)."""
+    best = min(matches, key=_price)
+    if len(matches) == 1:
+        header = "🏠 New listing matching your search"
+    else:
+        header = f"🏠 {len(matches)} new listings match your search\n\nCheapest of them:"
+    footer = f"📅 {today_count} matching listing{'s' if today_count != 1 else ''} found today"
+    return f"{header}\n\n{format_listing(best)}\n\n{footer}\n🔎 {criteria}"
+
+
+class PropertyAlertMonitor:
+    """
+    source : PineconeListingSource (anything with list_ids() and fetch(ids))
+    send   : callable(text) that delivers an alert and raises if it could not
+    """
+
+    def __init__(
+        self,
+        send: Callable[[str], None],
+        source: PineconeListingSource | None = None,
+        store: AlertStore | None = None,
+        alert_filter: AlertFilter | None = None,
+        interval_minutes: int | None = None,
+        timezone_name: str | None = None,
+    ) -> None:
+        self._send = send
+        self._source = source or PineconeListingSource()
+        self._store = store or AlertStore(Config.PROPERTY_ALERT_DB_FILE)
+        self._filter = alert_filter or AlertFilter.from_config()
+        self._interval = 60 * (interval_minutes or Config.PROPERTY_ALERT_INTERVAL_MINUTES)
+        self._tz = ZoneInfo(timezone_name or Config.PROPERTY_ALERT_TIMEZONE)
+        self._stopped = threading.Event()
+
+    # ------------------------------------------------------------------
+
+    def _start_of_today_utc(self, now: datetime | None = None) -> str:
+        local = (now or datetime.now(timezone.utc)).astimezone(self._tz)
+        midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        return midnight.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+    def check(self) -> int:
+        """One check of the index; returns how many matches were alerted."""
+        ids = self._source.list_ids()
+        if not self._store.is_baselined():
+            self._store.baseline(ids)
+            logger.info("[property_alerts] first check: %d listings already in the index — "
+                        "alerting only on listings added from now on", len(ids))
+            return 0
+
+        seen = self._store.seen_ids()
+        new_ids = [i for i in ids if i not in seen]
+        if new_ids:
+            listings = self._source.fetch(new_ids)
+            matches = {i: meta for i, meta in listings.items() if self._filter.matches(meta)}
+            self._store.record(new_ids, matches)
+            logger.info("[property_alerts] %d new listing(s) in the index, %d match", len(new_ids), len(matches))
+        return self._deliver()
+
+    def _deliver(self) -> int:
+        pending = self._store.pending()
+        if not pending:
+            return 0
+        today = self._store.count_found_since(self._start_of_today_utc())
+        text = format_alert(list(pending.values()), today, self._filter.describe())
+        try:
+            self._send(text)
+        except Exception as exc:
+            logger.error("[property_alerts] could not deliver the alert for %d listing(s), "
+                         "retrying next check: %s", len(pending), exc)
+            return 0
+        self._store.mark_alerted(list(pending))
+        return len(pending)
+
+    # ------------------------------------------------------------------
+
+    def start(self) -> None:
+        """Check now, then every interval, until stop()."""
+        logger.info("[property_alerts] watching for: %s — every %d min",
+                    self._filter.describe(), self._interval // 60)
+        while not self._stopped.is_set():
+            try:
+                self.check()
+            except ValueError:
+                raise   # configuration error — run_service reports it and exits
+            except Exception:
+                logger.exception("[property_alerts] check failed; trying again next interval")
+            self._stopped.wait(self._interval)
+
+    def stop(self) -> None:
+        self._stopped.set()
+
+    def close(self) -> None:
+        self._store.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.stop()
+        self.close()

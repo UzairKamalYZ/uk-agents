@@ -102,6 +102,7 @@ preflight() {
 module_of() {
     case "$1" in
         crawler) echo "property_crawler.main" ;;
+        property_alerts) echo "agents.property_alerts.main" ;;
         *) echo "clients.$1.main" ;;
     esac
 }

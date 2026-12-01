@@ -129,6 +129,25 @@ class Config:
     # SQLite file that tracks which Message-IDs have already been summarised
     MAIL_SEEN_DB                   = _project_path("MAIL_SEEN_DB", "mail_seen.db")
 
+    # ---------------------------------------------------------------------------
+    # Property alerts (python -m agents.property_alerts.main) — watches the crawler's
+    # Pinecone index (PINECONE_*) and pushes new matching listings to Telegram
+    # ---------------------------------------------------------------------------
+    # Chat that receives the alerts. Send the bot a message, then read "chat":{"id":…}
+    # from https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getUpdates
+    PROPERTY_ALERT_TELEGRAM_CHAT_ID = os.getenv("PROPERTY_ALERT_TELEGRAM_CHAT_ID", "")
+    # Filter: types (house, apartment or both), bedrooms, max price, cities (comma-separated)
+    PROPERTY_ALERT_TYPES        = os.getenv("PROPERTY_ALERT_TYPES") or "house,apartment"
+    PROPERTY_ALERT_BEDROOMS     = os.getenv("PROPERTY_ALERT_BEDROOMS") or "3"
+    PROPERTY_ALERT_MAX_PRICE    = os.getenv("PROPERTY_ALERT_MAX_PRICE") or "2000"
+    PROPERTY_ALERT_CITIES       = os.getenv("PROPERTY_ALERT_CITIES") or "Brussels,Antwerp,Mechelen,Ghent,Zaventem"
+    # Minutes between checks of the index
+    PROPERTY_ALERT_INTERVAL_MINUTES = int(os.getenv("PROPERTY_ALERT_INTERVAL_MINUTES") or "15")
+    # "Today" for the daily count
+    PROPERTY_ALERT_TIMEZONE     = os.getenv("PROPERTY_ALERT_TIMEZONE") or "Europe/Brussels"
+    # SQLite file: every listing id already seen, and the matches alerted
+    PROPERTY_ALERT_DB_FILE      = _data_path("PROPERTY_ALERT_DB_FILE", _user_data_dir() / "property_alerts" / "alerts.db")
+
 
 # LangSmith reads its settings from the environment; values already exported win.
 os.environ.setdefault("LANGCHAIN_TRACING_V2", Config.LANGCHAIN_TRACING_V2)

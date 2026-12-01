@@ -1,0 +1,93 @@
+"""SQLite record of every listing id already seen, and of the matches still to be alerted."""
+import json
+import sqlite3
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class AlertStore:
+
+    def __init__(self, db_file: str | Path):
+        Path(db_file).parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._conn = sqlite3.connect(str(db_file), check_same_thread=False)
+        with self._conn:
+            self._conn.execute(
+                """CREATE TABLE IF NOT EXISTS seen (
+                       id TEXT PRIMARY KEY,
+                       first_seen TEXT NOT NULL
+                   )"""
+            )
+            self._conn.execute(
+                """CREATE TABLE IF NOT EXISTS matches (
+                       id TEXT PRIMARY KEY,
+                       found_at TEXT NOT NULL,
+                       metadata TEXT NOT NULL,
+                       alerted_at TEXT
+                   )"""
+            )
+            self._conn.execute("CREATE INDEX IF NOT EXISTS matches_found_at ON matches (found_at)")
+            self._conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+
+    def is_baselined(self) -> bool:
+        """Whether the listings already in the index have been recorded (the first check)."""
+        with self._lock:
+            return self._conn.execute("SELECT 1 FROM meta WHERE key = 'baselined'").fetchone() is not None
+
+    def baseline(self, ids: list[str], when: str | None = None) -> None:
+        """First check: everything already in the index counts as seen, without an alert."""
+        when = when or utc_now()
+        with self._lock, self._conn:
+            self._conn.executemany("INSERT OR IGNORE INTO seen (id, first_seen) VALUES (?, ?)",
+                                   [(i, when) for i in ids])
+            self._conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('baselined', ?)", (when,))
+
+    def seen_ids(self) -> set[str]:
+        with self._lock:
+            return {row[0] for row in self._conn.execute("SELECT id FROM seen")}
+
+    def record(self, seen: list[str], matches: dict[str, dict], when: str | None = None) -> None:
+        """Mark ids as seen and keep the matching ones (id → metadata) until they are alerted."""
+        when = when or utc_now()
+        with self._lock, self._conn:
+            self._conn.executemany("INSERT OR IGNORE INTO seen (id, first_seen) VALUES (?, ?)",
+                                   [(i, when) for i in seen])
+            self._conn.executemany(
+                "INSERT OR IGNORE INTO matches (id, found_at, metadata) VALUES (?, ?, ?)",
+                [(i, when, json.dumps(meta, ensure_ascii=False)) for i, meta in matches.items()],
+            )
+
+    def pending(self) -> dict[str, dict]:
+        """Matches not alerted yet, oldest first."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, metadata FROM matches WHERE alerted_at IS NULL ORDER BY found_at, id"
+            ).fetchall()
+        return {i: json.loads(meta) for i, meta in rows}
+
+    def mark_alerted(self, ids: list[str], when: str | None = None) -> None:
+        when = when or utc_now()
+        with self._lock, self._conn:
+            self._conn.executemany("UPDATE matches SET alerted_at = ? WHERE id = ?", [(when, i) for i in ids])
+
+    def count_found_since(self, since_utc: str) -> int:
+        """Matches found at or after this UTC ISO time (the start of the local day)."""
+        with self._lock:
+            return self._conn.execute(
+                "SELECT COUNT(*) FROM matches WHERE found_at >= ?", (since_utc,)
+            ).fetchone()[0]
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()

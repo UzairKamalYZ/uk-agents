@@ -22,6 +22,7 @@ All agents share the same foundation:
 | `fbr_tax_filing` | Prepares the Pakistan FBR income tax return and wealth statement on IRIS, up to a saved draft — see [docs/fbr-tax-filing.md](docs/fbr-tax-filing.md) | Claude Code session driving Chrome | Orchestrator |
 | WhatsApp listener | Detects when Uzair is mentioned in a group and auto-replies | Green API | Standalone (`agents.whatsapp.main`) |
 | Mail monitor | Summarises new emails across inboxes and sends a digest | IMAP + Green API | Standalone (`agents.mails.main`) |
+| Property alerts | Watches the crawler's Pinecone index and pushes new listings that match a filter (type, bedrooms, max price, cities) to Telegram — the count of new matches plus the cheapest one | Pinecone + Telegram Bot API | Standalone (`agents.property_alerts.main`) |
 
 To add your own, see [Adding a New Agent](#adding-a-new-agent).
 
@@ -786,6 +787,21 @@ Example `MAIL_ACCOUNTS` value:
 ]
 ```
 
+### Property Alerts
+
+`python -m agents.property_alerts.main` (add `--once` for a single check) checks the Pinecone index every `PROPERTY_ALERT_INTERVAL_MINUTES`. Listing ids it has never seen are fetched and filtered; matches are sent as one Telegram message — a single listing in full, or the number of new matches with the cheapest one in full — together with how many matched today. The first run only records what is already in the index, so the backlog is not alerted. A failed send is retried on the next check.
+
+| Variable | Default | Description |
+|---|---|---|
+| `PROPERTY_ALERT_TELEGRAM_CHAT_ID` | — | Chat that receives the alerts (send the bot a message, then read `chat.id` from `https://api.telegram.org/bot<token>/getUpdates`) |
+| `PROPERTY_ALERT_TYPES` | `house,apartment` | `house`, `apartment` or `both` (house includes villas and bungalows) |
+| `PROPERTY_ALERT_BEDROOMS` | `3` | Exact bedroom count; empty → any |
+| `PROPERTY_ALERT_MAX_PRICE` | `2000` | Maximum price, inclusive; empty → any |
+| `PROPERTY_ALERT_CITIES` | `Brussels,Antwerp,Mechelen,Ghent,Zaventem` | Cities; Dutch/French spellings (Gent, Antwerpen, Bruxelles…) and the 19 Brussels communes match too |
+| `PROPERTY_ALERT_INTERVAL_MINUTES` | `15` | Minutes between checks |
+| `PROPERTY_ALERT_TIMEZONE` | `Europe/Brussels` | Where "today" starts for the daily count |
+| `PROPERTY_ALERT_DB_FILE` | per-user data dir `/property_alerts/alerts.db` | Ids already seen and matches already alerted |
+
 ### Observability
 
 | Variable | Default | Description |
@@ -887,6 +903,17 @@ python -m agents.mails.main
 ```
 
 Requires `MAIL_ACCOUNTS` to be set in `.env`. Set `MAIL_SUMMARY_WHATSAPP_GROUP_ID` to deliver the digest to a WhatsApp group; leave it empty to write to the log instead.
+
+### Property alerts (standalone)
+
+Watches the Pinecone index the crawler fills and pushes new listings that match the `PROPERTY_ALERT_*` filter to Telegram.
+
+```bash
+python -m agents.property_alerts.main          # keeps watching
+python -m agents.property_alerts.main --once   # one check, then exit
+```
+
+Requires `PINECONE_API_KEY`, `PINECONE_INDEX_NAME`, `TELEGRAM_BOT_TOKEN` and `PROPERTY_ALERT_TELEGRAM_CHAT_ID`. On a server, add `property_alerts` to `DEPLOY_SERVICES`.
 
 ### Deploying to a server
 
