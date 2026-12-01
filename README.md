@@ -789,7 +789,7 @@ Example `MAIL_ACCOUNTS` value:
 
 ### Property Alerts
 
-`python -m agents.property_alerts.main` (add `--once` for a single check) checks the Pinecone index every `PROPERTY_ALERT_INTERVAL_MINUTES`. Listing ids it has never seen are fetched and filtered; matches are sent as one Telegram message — a single listing in full, or the number of new matches with the cheapest one in full — together with how many matched today. The first run only records what is already in the index, so the backlog is not alerted. A failed send is retried on the next check.
+`python -m agents.property_alerts.main` (add `--once` for a single check) sends a greeting to the Telegram chat each time it starts ("I'm your Property Alert Agent…", with the filter it watches for), then checks the Pinecone index every `PROPERTY_ALERT_INTERVAL_MINUTES`. Listing ids it has never seen are fetched and filtered; matches are sent as one Telegram message — a single listing in full, or the number of new matches with the cheapest one in full — together with how many matched today. The first run only records what is already in the index, so the backlog is not alerted. A failed send is retried on the next check.
 
 | Variable | Default | Description |
 |---|---|---|

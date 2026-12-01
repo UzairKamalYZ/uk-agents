@@ -240,3 +240,24 @@ def test_unconfigured_once_exits(monkeypatch):
     monkeypatch.setattr("agents.property_alerts.telegram_producer.Config.PROPERTY_ALERT_TELEGRAM_CHAT_ID", "")
     with pytest.raises(SystemExit):
         entry.main(["--once"])
+
+
+# --- greeting ----------------------------------------------------------------
+
+def test_start_sends_a_greeting_before_checking(setup):
+    monitor, _, sent = setup
+    monitor.stop()          # start() greets, then the loop exits at once
+    monitor.start()
+    assert len(sent) == 1
+    assert "Property Alert Agent" in sent[0]
+    assert "3 bed" in sent[0] and "every 15 min" in sent[0]
+
+
+def test_a_failed_greeting_does_not_stop_the_monitor(tmp_path):
+    def down(text):
+        raise TelegramDeliveryError("down")
+
+    with PropertyAlertMonitor(send=down, source=FakeSource({}), store=AlertStore(tmp_path / "a.db"),
+                              alert_filter=DEFAULT, interval_minutes=15) as monitor:
+        monitor.stop()
+        monitor.start()   # no exception

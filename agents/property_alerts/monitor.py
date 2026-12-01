@@ -1,7 +1,7 @@
 """
 agents/property_alerts/monitor.py — watches the crawler's Pinecone index and alerts on Telegram.
 
-Every PROPERTY_ALERT_INTERVAL_MINUTES:
+On start it sends a greeting, then every PROPERTY_ALERT_INTERVAL_MINUTES:
   1. list the listing ids in the index and keep those never seen before (AlertStore);
   2. fetch their metadata and keep the ones the AlertFilter matches;
   3. send ONE Telegram message: a single match in full, or the count of new matches
@@ -76,6 +76,14 @@ def format_alert(matches: list[dict], today_count: int, criteria: str) -> str:
     return f"{header}\n\n{format_listing(best)}\n\n{footer}\n🔎 {criteria}"
 
 
+def format_greeting(criteria: str, interval_minutes: int) -> str:
+    """Sent each time the service starts, so the user knows alerts are on."""
+    return ("👋 Hi! I'm your Property Alert Agent, and I'm up and running.\n\n"
+            "I'll message you here as soon as new listings matching your search are added.\n\n"
+            f"🔎 Watching for: {criteria}\n"
+            f"⏱ Checking every {interval_minutes} min")
+
+
 class PropertyAlertMonitor:
     """
     source : PineconeListingSource (anything with list_ids() and fetch(ids))
@@ -141,10 +149,18 @@ class PropertyAlertMonitor:
 
     # ------------------------------------------------------------------
 
+    def greet(self) -> None:
+        """Tell the user the service is up; a failed send is logged, never fatal."""
+        try:
+            self._send(format_greeting(self._filter.describe(), self._interval // 60))
+        except Exception as exc:
+            logger.warning("[property_alerts] could not send the start-up greeting: %s", exc)
+
     def start(self) -> None:
-        """Check now, then every interval, until stop()."""
+        """Greet, check now, then every interval, until stop()."""
         logger.info("[property_alerts] watching for: %s — every %d min",
                     self._filter.describe(), self._interval // 60)
+        self.greet()
         while not self._stopped.is_set():
             try:
                 self.check()
