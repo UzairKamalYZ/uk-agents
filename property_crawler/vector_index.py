@@ -38,6 +38,16 @@ def check_compatible(description, index_name: str, dimension: int) -> None:
             "index name (the crawler creates it) or use the matching model.")
 
 
+def _page_items(page):
+    # pinecone ≥ 9 yields ListResponse pages whose `vectors` hold ListItem(id=…);
+    # older SDKs yield plain lists of id strings
+    return page.vectors if hasattr(page, "vectors") else page
+
+
+def _item_id(item) -> str:
+    return item if isinstance(item, str) else item.id
+
+
 class VectorIndex:
 
     def __init__(self, api_key: str, index_name: str, model_name: str):
@@ -86,8 +96,9 @@ class VectorIndex:
         ])
 
     def list_ids(self):
-        """Every vector id, in pages (serverless indexes page through ids)."""
-        return self.index.list()
+        """Every vector id, in pages (serverless indexes page through ids): lists of id strings."""
+        for page in self.index.list():
+            yield [_item_id(item) for item in _page_items(page)]
 
     def delete(self, ids: list[str]) -> None:
         for start in range(0, len(ids), DELETE_BATCH):
