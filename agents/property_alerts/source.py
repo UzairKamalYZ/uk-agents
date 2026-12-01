@@ -14,13 +14,13 @@ class PineconeListingSource:
     """index: a pinecone Index (or anything with list(prefix=) and fetch(ids=)); None → from Config."""
 
     def __init__(self, index=None):
+        if index is None and (not Config.PINECONE_API_KEY or not Config.PINECONE_INDEX_NAME):
+            raise ValueError("PINECONE_API_KEY and PINECONE_INDEX_NAME must be set")
         self._index = index
 
     @property
     def index(self):
         if self._index is None:
-            if not Config.PINECONE_API_KEY or not Config.PINECONE_INDEX_NAME:
-                raise ValueError("PINECONE_API_KEY and PINECONE_INDEX_NAME must be set")
             from pinecone import Pinecone   # lazy: heavy import
             self._index = Pinecone(api_key=Config.PINECONE_API_KEY).Index(Config.PINECONE_INDEX_NAME)
         return self._index

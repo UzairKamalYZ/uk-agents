@@ -216,3 +216,27 @@ def test_producer_error_never_contains_the_token():
 def test_producer_needs_a_chat_id():
     with pytest.raises(ValueError, match="PROPERTY_ALERT_TELEGRAM_CHAT_ID"):
         TelegramProducer(token="T", chat_id="")
+
+
+# --- entrypoint --------------------------------------------------------------
+
+def test_source_needs_pinecone_settings(monkeypatch):
+    monkeypatch.setattr("agents.property_alerts.source.Config.PINECONE_API_KEY", "")
+    with pytest.raises(ValueError, match="PINECONE_API_KEY"):
+        PineconeListingSource()
+
+
+def test_unconfigured_service_stays_idle_instead_of_exiting(monkeypatch):
+    from agents.property_alerts import main as entry
+    monkeypatch.setattr("agents.property_alerts.telegram_producer.Config.PROPERTY_ALERT_TELEGRAM_CHAT_ID", "")
+    services = []
+    monkeypatch.setattr(entry, "run_service", lambda service, name: services.append(service))
+    entry.main([])
+    assert len(services) == 1 and isinstance(services[0], entry._Idle)
+
+
+def test_unconfigured_once_exits(monkeypatch):
+    from agents.property_alerts import main as entry
+    monkeypatch.setattr("agents.property_alerts.telegram_producer.Config.PROPERTY_ALERT_TELEGRAM_CHAT_ID", "")
+    with pytest.raises(SystemExit):
+        entry.main(["--once"])

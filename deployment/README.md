@@ -9,6 +9,7 @@ It starts four services:
 | REST API | `uv run python -m clients.rest.main` | `http://<host>:8000` |
 | Telegram bot | `uv run python -m clients.telegram.main` | your bot, in Telegram |
 | Streamlit UI | `uv run python -m clients.streamlit.main` | `http://<host>:8501` |
+| Property alerts | `uv run python -m agents.property_alerts.main` | — (new matching listings in Pinecone → Telegram every 15 min; needs `PROPERTY_ALERT_TELEGRAM_CHAT_ID`) |
 | Property crawler | `uv run python -m property_crawler.main` | — (fills Pinecone at 04:30 and 13:00 Brussels time; see [property_crawler/README.md](../property_crawler/README.md)) |
 
 Then, every minute, it:
@@ -121,7 +122,7 @@ systemctl --user disable uk-agents
 |---|---|
 | `logs/agent.log` | The application log of the REST API, Telegram bot and Streamlit UI (rotating) |
 | `logs/crawler.log` | The property crawler's log: every pass, every site (rotating) |
-| `logs/deploy-rest.log`, `logs/deploy-telegram.log`, `logs/deploy-streamlit.log`, `logs/deploy-crawler.log` | Raw output of each service since its last start — look here when a service won't start |
+| `logs/deploy-rest.log`, `logs/deploy-telegram.log`, `logs/deploy-streamlit.log`, `logs/deploy-crawler.log`, `logs/deploy-property_alerts.log` | Raw output of each service since its last start — look here when a service won't start |
 | `logs/deploy-tests.log` | Output of the last test run — look here when a commit was not deployed |
 | `logs/deploy-playwright.log` | Output of the last `playwright install chromium` |
 
@@ -131,7 +132,7 @@ Environment variables for `deploy.sh`; all optional.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DEPLOY_SERVICES` | `rest telegram streamlit crawler` | Which services to run. `crawler` is the property crawler and `property_alerts` the Telegram property alerts (needs `PROPERTY_ALERT_TELEGRAM_CHAT_ID`); every other name is a folder in `clients/`, so a new client is deployed by adding its name here (e.g. `"rest telegram streamlit crawler cron"`) |
+| `DEPLOY_SERVICES` | `rest telegram streamlit crawler property_alerts` | Which services to run. `crawler` is the property crawler and `property_alerts` the Telegram property alerts (without `PROPERTY_ALERT_TELEGRAM_CHAT_ID` it logs a configuration error and stays idle); every other name is a folder in `clients/`, so a new client is deployed by adding its name here (e.g. `"rest telegram streamlit crawler cron"`) |
 | `DEPLOY_BRANCH` | `main` | Branch to follow; the checkout must be on it |
 | `DEPLOY_REMOTE` | `origin` | Git remote to fetch from |
 | `DEPLOY_POLL_SECONDS` | `60` | How often to check GitHub and the services |
@@ -145,7 +146,7 @@ With systemd, set them in the unit file, for example `Environment=DEPLOY_SERVICE
 - **Only merges to `main` are deployed.** The script fast-forwards and never touches local changes; if the checkout has commits of its own that `main` doesn't, it stops updating and keeps running what it has. Don't develop in the deployment clone.
 - **A deploy restarts the services**, so they are unavailable for a few seconds, and a request in flight at that moment is cut off. Conversation history, expenses and paused confirmations are in SQLite files and survive.
 - **Changes to `.env` are not picked up automatically** — it is not in git. Restart after editing it (`systemctl --user restart uk-agents`, or Ctrl-C and run the script again).
-- **REST and Telegram each load their own copy of the agents** (embedding model, MCP servers; Telegram also loads Whisper). The crawler loads the embedding model too, and runs Chromium during a pass. Allow roughly 3–4 GB of memory for the four services.
+- **REST and Telegram each load their own copy of the agents** (embedding model, MCP servers; Telegram also loads Whisper). The crawler loads the embedding model too, and runs Chromium during a pass. Allow roughly 3–4 GB of memory for the default services (property alerts adds little: no model, just Pinecone and Telegram calls).
 - **The FBR tax agent drives Chrome on the same machine**, so it works only where a desktop Chrome with the Claude extension is available — not on a headless server. The other agents are unaffected.
 - **The WhatsApp listener and mail monitor are not started.** They are separate services (`python -m agents.whatsapp.main`, `python -m agents.mails.main`), not clients; run them alongside if you use them.
 - **A deploy restarts the crawler**, which then starts a pass at once. That is cheap: it only embeds listings it hasn't seen. `DEPLOY_SERVICES="rest telegram streamlit"` leaves it out.

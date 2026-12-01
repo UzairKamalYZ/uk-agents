@@ -913,7 +913,7 @@ python -m agents.property_alerts.main          # keeps watching
 python -m agents.property_alerts.main --once   # one check, then exit
 ```
 
-Requires `PINECONE_API_KEY`, `PINECONE_INDEX_NAME`, `TELEGRAM_BOT_TOKEN` and `PROPERTY_ALERT_TELEGRAM_CHAT_ID`. On a server, add `property_alerts` to `DEPLOY_SERVICES`.
+Requires `PINECONE_API_KEY`, `PINECONE_INDEX_NAME`, `TELEGRAM_BOT_TOKEN` and `PROPERTY_ALERT_TELEGRAM_CHAT_ID`. `deployment/deploy.sh` and `run-all.sh` run it by default; without `PROPERTY_ALERT_TELEGRAM_CHAT_ID` it logs a configuration error and stays idle.
 
 ### Deploying to a server
 

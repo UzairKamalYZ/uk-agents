@@ -26,7 +26,7 @@ main() {
     REMOTE="${DEPLOY_REMOTE:-origin}"
     BRANCH="${DEPLOY_BRANCH:-main}"
     POLL_SECONDS="${DEPLOY_POLL_SECONDS:-60}"
-    SERVICES="${DEPLOY_SERVICES:-rest telegram streamlit crawler}"   # see module_of
+    SERVICES="${DEPLOY_SERVICES:-rest telegram streamlit crawler property_alerts}"   # see module_of
     RUN_TESTS="${DEPLOY_RUN_TESTS:-true}"
     STOP_TIMEOUT="${DEPLOY_STOP_TIMEOUT:-20}"
     RUN_DIR="$REPO_DIR/deployment/.run"

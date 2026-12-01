@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs every uk-agents service on this machine, in the foreground. Ctrl-C stops them all.
 #
-#   ./run-all.sh                     # REST API, Telegram bot, Streamlit UI, property crawler
+#   ./run-all.sh                     # REST API, Telegram bot, Streamlit UI, property crawler, property alerts
 #   ./run-all.sh whatsapp mails      # those four plus the named optional services
 #   ./run-all.sh --only rest streamlit   # just the named services
 #   ./run-all.sh --no-setup          # skip uv sync / playwright install
@@ -11,6 +11,7 @@
 #   telegram   clients.telegram.main      Telegram bot       (TELEGRAM_BOT_TOKEN)
 #   streamlit  clients.streamlit.main     Streamlit UI       http://localhost:8501 (needs rest)
 #   crawler    property_crawler.main      property crawler   04:30 + 13:00 → Pinecone
+#   property_alerts agents.property_alerts.main  new matching listings → Telegram (PROPERTY_ALERT_*)
 #   cron       clients.cron.main          optional: CRON_SEARCH_PROMPT every 30 min
 #   whatsapp   agents.whatsapp.main       optional: WhatsApp group listener (WHATSAPP_*)
 #   mails      agents.mails.main          optional: IMAP mail digest monitor (MAIL_*)
@@ -37,7 +38,7 @@ cd "$ROOT" || exit 1
 LOG_DIR="$ROOT/logs"
 STOP_TIMEOUT=20
 
-DEFAULT_SERVICES="rest telegram streamlit crawler"
+DEFAULT_SERVICES="rest telegram streamlit crawler property_alerts"
 SETUP=true
 ONLY=false
 EXTRA=()
@@ -49,7 +50,7 @@ module_of() {
     case "$1" in
         rest | telegram | streamlit | cron) echo "clients.$1.main" ;;
         crawler) echo "property_crawler.main" ;;
-        whatsapp | mails) echo "agents.$1.main" ;;
+        whatsapp | mails | property_alerts) echo "agents.$1.main" ;;
         *) return 1 ;;
     esac
 }

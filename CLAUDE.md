@@ -54,7 +54,7 @@ uk-agents/
 │   └── prompts/                # router.txt, synthesiser.txt, confirmation.txt
 ├── clients/                    # base.py (BaseClient) + rest/, streamlit/, telegram/, cron/
 ├── property_crawler/           # Hourly Playwright crawler → Pinecone; standalone package, future own repo (README.md)
-├── deployment/                 # deploy.sh — runs the clients + property crawler on the Ubuntu server, redeploys on every merge to main (see its README.md)
+├── deployment/                 # deploy.sh — runs the clients, property crawler + property alerts on the Ubuntu server, redeploys on every merge to main (see its README.md)
 └── logs/agent.log              # Unified runtime log
 ```
 
