@@ -577,6 +577,20 @@ Uses the model in `SENTENCE_TRANSFORMER_MODEL`, normally `sentence-transformers/
 | `search(query, k=5)` | End-to-end: embed + vector store search |
 | `save_vectors_in_store(vectors)` | Persist vectors to the configured store |
 
+### Telegram producer (`core/src/messaging/telegram_producer.py`)
+
+`TelegramProducer` posts messages to a Telegram chat through the project's bot (`TELEGRAM_BOT_TOKEN`), for any agent, service or script. It only delivers: the caller says which chat.
+
+```python
+from core.src.messaging.telegram_producer import TelegramProducer
+
+with TelegramProducer(default_chat_id="123456789") as telegram:
+    telegram.send("Backup finished ✅")                          # → [message_id]
+    telegram.send("<b>Heads up</b>", chat_id="@mychannel", parse_mode="HTML", silent=True)
+```
+
+Texts over 4096 characters are split at line breaks, tool-call markup is scrubbed, a rate limit (429) is waited out once, and failures raise `TelegramDeliveryError` (never showing the token).
+
 ### Vector stores (`core/src/persistence/`)
 
 | Backend | Class | When to use |

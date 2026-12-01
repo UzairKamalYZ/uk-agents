@@ -19,8 +19,9 @@ from logging_config import setup_logging
 setup_logging()
 
 from core.src.utils import run_service
+from core.src.messaging.telegram_producer import TelegramProducer
+from .chat import alert_sender
 from .monitor import PropertyAlertMonitor
-from .telegram_producer import TelegramProducer
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +44,7 @@ def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     try:
         producer = TelegramProducer()
-        monitor = PropertyAlertMonitor(send=producer.send)
+        monitor = PropertyAlertMonitor(send=alert_sender(producer))
     except ValueError as exc:
         if "--once" in argv or "--report" in argv:
             sys.exit(f"[property_alerts] configuration error: {exc}")

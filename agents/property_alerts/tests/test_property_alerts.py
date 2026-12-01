@@ -3,13 +3,13 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-import requests
 
 from agents.property_alerts.filters import AlertFilter
 from agents.property_alerts.monitor import PropertyAlertMonitor, format_alert
 from agents.property_alerts.source import PineconeListingSource
 from agents.property_alerts.store import AlertStore
-from agents.property_alerts.telegram_producer import TelegramDeliveryError, TelegramProducer
+from agents.property_alerts.chat import alert_chat_id, alert_sender
+from core.src.messaging.telegram_producer import TelegramDeliveryError
 
 DEFAULT = AlertFilter.parse("both", "3", "2000", "Brussels,Antwerp,Mechelen,Ghent,Zaventem")
 
@@ -307,36 +307,7 @@ def test_format_alert_shows_details():
     assert "Brussels, Antwerp" in text
 
 
-# --- telegram producer -------------------------------------------------------
-
-def test_producer_posts_to_the_chat():
-    session = MagicMock()
-    session.post.return_value.json.return_value = {"ok": True}
-    TelegramProducer(token="T", chat_id="42", session=session).send("hello")
-    url = session.post.call_args.args[0]
-    assert url == "https://api.telegram.org/botT/sendMessage"
-    assert session.post.call_args.kwargs["json"] == {"chat_id": "42", "text": "hello"}
-
-
-def test_producer_raises_when_telegram_refuses():
-    session = MagicMock()
-    session.post.return_value.json.return_value = {"ok": False, "description": "chat not found"}
-    with pytest.raises(TelegramDeliveryError, match="chat not found"):
-        TelegramProducer(token="T", chat_id="42", session=session).send("hello")
-
-
-def test_producer_error_never_contains_the_token():
-    session = MagicMock()
-    session.post.side_effect = requests.ConnectionError("https://api.telegram.org/botSECRET/sendMessage")
-    with pytest.raises(TelegramDeliveryError) as info:
-        TelegramProducer(token="SECRET", chat_id="42", session=session).send("hello")
-    assert "SECRET" not in str(info.value)
-
-
-def test_producer_needs_the_bot_token():
-    with pytest.raises(ValueError, match="TELEGRAM_BOT_TOKEN"):
-        TelegramProducer(token="", chat_id="42")
-
+# --- alert chat --------------------------------------------------------------
 
 def _sessions_db(path, turns):
     """A real SESSION_DB_FILE, written by the project's SessionManager."""
@@ -349,28 +320,29 @@ def _sessions_db(path, turns):
     return path
 
 
-def test_producer_sends_to_the_telegram_chat_that_last_talked_to_the_bot(tmp_path):
+def test_alerts_go_to_the_telegram_chat_that_last_talked_to_the_bot(tmp_path):
     db = _sessions_db(tmp_path / "sessions.db", [
         ("orchestrator", "111"),                                       # older Telegram chat
         ("orchestrator", "-100222"),                                   # latest Telegram chat (a group)
         ("orchestrator", "6f1c2b9e-4d3a-4c55-9a77-0d3e8f1b2c3d"),      # a REST / Streamlit session
         ("property_agent", "999"),                                     # an agent's own history
     ])
-    session = MagicMock()
-    session.post.return_value.json.return_value = {"ok": True}
-    TelegramProducer(token="T", chat_id="", session_db=db, session=session).send("hello")
-    assert session.post.call_args.kwargs["json"]["chat_id"] == "-100222"
+    producer = MagicMock()
+    alert_sender(producer, lambda: alert_chat_id("", db))("hello")
+    producer.send.assert_called_once_with("hello", chat_id="-100222")
 
 
 def test_a_configured_chat_id_wins(tmp_path):
     db = _sessions_db(tmp_path / "sessions.db", [("orchestrator", "111")])
-    assert TelegramProducer(token="T", chat_id="42", session_db=db).chat_id() == "42"
+    assert alert_chat_id("42", db) == "42"
 
 
-def test_producer_without_any_chat_raises_so_the_alert_waits(tmp_path):
-    producer = TelegramProducer(token="T", chat_id="", session_db=tmp_path / "missing.db")
+def test_without_any_chat_the_alert_waits(tmp_path):
+    producer = MagicMock()
+    send = alert_sender(producer, lambda: alert_chat_id("", tmp_path / "missing.db"))
     with pytest.raises(TelegramDeliveryError, match="send the bot a message"):
-        producer.send("hello")
+        send("hello")
+    producer.send.assert_not_called()
 
 
 # --- entrypoint --------------------------------------------------------------
@@ -383,7 +355,7 @@ def test_source_needs_pinecone_settings(monkeypatch):
 
 def test_unconfigured_service_stays_idle_instead_of_exiting(monkeypatch):
     from agents.property_alerts import main as entry
-    monkeypatch.setattr("agents.property_alerts.telegram_producer.Config.TELEGRAM_BOT_TOKEN", "")
+    monkeypatch.setattr("core.src.messaging.telegram_producer.Config.TELEGRAM_BOT_TOKEN", "")
     services = []
     monkeypatch.setattr(entry, "run_service", lambda service, name: services.append(service))
     entry.main([])
@@ -392,7 +364,7 @@ def test_unconfigured_service_stays_idle_instead_of_exiting(monkeypatch):
 
 def test_unconfigured_once_exits(monkeypatch):
     from agents.property_alerts import main as entry
-    monkeypatch.setattr("agents.property_alerts.telegram_producer.Config.TELEGRAM_BOT_TOKEN", "")
+    monkeypatch.setattr("core.src.messaging.telegram_producer.Config.TELEGRAM_BOT_TOKEN", "")
     with pytest.raises(SystemExit):
         entry.main(["--once"])
 
