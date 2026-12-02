@@ -29,7 +29,7 @@ def test_default_filter_matches_a_three_bed_apartment_in_a_brussels_commune():
 
 
 @pytest.mark.parametrize("overrides", [
-    {"rooms": 2.0}, {"rooms": 4.0}, {"rooms": None},
+    {"rooms": 2.0}, {"rooms": None},
     {"price": 2100.0}, {"price": None},
     {"city": "Leuven", "postcode": "3000"}, {"city": None, "postcode": None},
     {"type": "Garage"}, {"type": "Studio"},
@@ -37,6 +37,11 @@ def test_default_filter_matches_a_three_bed_apartment_in_a_brussels_commune():
 ])
 def test_default_filter_rejects(overrides):
     assert not DEFAULT.matches(listing(**overrides))
+
+
+@pytest.mark.parametrize("rooms", [3.0, 4.0, 6.0])
+def test_three_or_more_bedrooms_match(rooms):
+    assert DEFAULT.matches(listing(rooms=rooms))
 
 
 def test_filter_accepts_other_spellings_of_a_city_and_house_like_types():
@@ -82,6 +87,7 @@ def test_a_city_that_only_starts_like_a_configured_one_does_not_match():
 def test_bedrooms_come_from_the_text_when_rooms_is_missing():
     assert DEFAULT.matches(listing(rooms=None, title="Apartment with 3 slaapkamers"))
     assert not DEFAULT.matches(listing(rooms=None, title="Apartment with 2 chambres"))
+    assert DEFAULT.matches(listing(rooms=None, title="House with 4 bedrooms"))
 
 
 def test_reject_reason_names_the_failing_criterion():
@@ -404,7 +410,7 @@ def test_start_sends_a_greeting_before_checking(setup):
     monitor.start()
     assert len(sent) == 1
     assert "Property Alert Agent" in sent[0]
-    assert "3 bed" in sent[0] and "every 15 min" in sent[0]
+    assert "3+ bed" in sent[0] and "every 15 min" in sent[0]
 
 
 def test_a_failed_greeting_does_not_stop_the_monitor(tmp_path):
@@ -433,3 +439,40 @@ def test_greeting_is_retried_until_delivered(tmp_path):
     monitor.close()
     greetings = [t for t in attempts if "Property Alert Agent" in t]
     assert len(greetings) == 2          # failed at start, delivered on the next check
+
+
+def test_when_the_filter_changes_todays_unmatched_listings_are_checked_again(tmp_path):
+    source = FakeSource({})
+    sent: list[str] = []
+    store = AlertStore(tmp_path / "a.db")
+    narrow = AlertFilter.parse("both", "5", "2000", "Brussels")
+    with PropertyAlertMonitor(send=sent.append, source=source, store=store,
+                              alert_filter=narrow, interval_minutes=15) as monitor:
+        monitor.check()
+        source.listings["crawl-4bed"] = listing(rooms=4.0, crawled_at=TODAY, url="https://example.test/4bed")
+        monitor.check()
+    assert sent == []          # a 4-bed didn't match "5 or more"
+
+    store = AlertStore(tmp_path / "a.db")
+    wider = AlertFilter.parse("both", "3", "2000", "Brussels")
+    with PropertyAlertMonitor(send=sent.append, source=source, store=store,
+                              alert_filter=wider, interval_minutes=15) as monitor:
+        assert monitor.check() == 1
+        assert "https://example.test/4bed" in sent[0]
+        assert monitor.check() == 0   # re-checked once, not on every check
+
+
+def test_a_store_without_a_recorded_filter_rechecks_today_but_not_the_backlog(tmp_path):
+    store = AlertStore(tmp_path / "a.db")
+    source = FakeSource({
+        "crawl-old-4bed": listing(rooms=4.0, crawled_at=LAST_WEEK, url="https://example.test/old"),
+        "crawl-today-4bed": listing(rooms=4.0, crawled_at=TODAY, url="https://example.test/today"),
+    })
+    # what the previous version left behind: both ids seen today, no match, no filter recorded
+    store.baseline(["crawl-old-4bed"])
+    store.record(["crawl-today-4bed"], {})
+    sent: list[str] = []
+    with PropertyAlertMonitor(send=sent.append, source=source, store=store,
+                              alert_filter=DEFAULT, interval_minutes=15) as monitor:
+        assert monitor.check() == 1
+    assert "https://example.test/today" in sent[0] and "https://example.test/old" not in sent[0]

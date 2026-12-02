@@ -22,7 +22,7 @@ All agents share the same foundation:
 | `fbr_tax_filing` | Prepares the Pakistan FBR income tax return and wealth statement on IRIS, up to a saved draft — see [docs/fbr-tax-filing.md](docs/fbr-tax-filing.md) | Claude Code session driving Chrome | Orchestrator |
 | WhatsApp listener | Detects when Uzair is mentioned in a group and auto-replies | Green API | Standalone (`agents.whatsapp.main`) |
 | Mail monitor | Summarises new emails across inboxes and sends a digest | IMAP + Green API | Standalone (`agents.mails.main`) |
-| Property alerts | Watches the crawler's Pinecone index and pushes new listings that match a filter (type, bedrooms, max price, cities) to Telegram — the count of new matches plus the cheapest one | Pinecone + Telegram Bot API | Standalone (`agents.property_alerts.main`) |
+| Property alerts | Watches the crawler's Pinecone index and pushes new listings that match a filter (type, bedrooms, max price, cities) to Telegram — per city, the count of new matches and the 3 cheapest | Pinecone + Telegram Bot API | Standalone (`agents.property_alerts.main`) |
 
 To add your own, see [Adding a New Agent](#adding-a-new-agent).
 
@@ -809,7 +809,7 @@ Example `MAIL_ACCOUNTS` value:
 |---|---|---|
 | `PROPERTY_ALERT_TELEGRAM_CHAT_ID` | _(empty)_ | Chat that receives the alerts. Empty → the Telegram chat that last talked to the bot (from `SESSION_DB_FILE`), so it is normally left out |
 | `PROPERTY_ALERT_TYPES` | `house,apartment` | `house`, `apartment` or `both` (house includes villas and bungalows) |
-| `PROPERTY_ALERT_BEDROOMS` | `3` | Exact bedroom count; empty → any |
+| `PROPERTY_ALERT_BEDROOMS` | `3` | Minimum bedroom count (3 → 3 or more); empty → any |
 | `PROPERTY_ALERT_MAX_PRICE` | `2000` | Maximum price, inclusive; empty → any |
 | `PROPERTY_ALERT_CITIES` | `Brussels,Antwerp,Mechelen,Ghent,Zaventem` | Cities; Dutch/French spellings (Gent, Antwerpen, Bruxelles…) and the 19 Brussels communes match too |
 | `PROPERTY_ALERT_INTERVAL_MINUTES` | `15` | Minutes between checks |

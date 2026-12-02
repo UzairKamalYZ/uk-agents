@@ -107,7 +107,7 @@ def bedrooms(listing: dict) -> float | None:
 @dataclass(frozen=True)
 class AlertFilter:
     types: frozenset[str]          # "house" and/or "apartment"
-    bedrooms: int | None           # exact bedroom count; None → any
+    bedrooms: int | None           # minimum bedroom count; None → any
     max_price: float | None        # inclusive; None → any
     cities: tuple[str, ...]        # as configured, e.g. ("Brussels", "Ghent"); empty → any
 
@@ -170,8 +170,10 @@ class AlertFilter:
             return "availability"
         if listing_type(listing) not in self.types:
             return "type"
-        if self.bedrooms is not None and bedrooms(listing) != self.bedrooms:
-            return "bedrooms"
+        if self.bedrooms is not None:
+            count = bedrooms(listing)
+            if count is None or count < self.bedrooms:
+                return "bedrooms"
         if self.max_price is not None:
             price = _number(listing.get("price"))
             if price is None or price > self.max_price:
@@ -187,7 +189,7 @@ class AlertFilter:
         types = " or ".join(sorted(self.types))
         parts = [types]
         if self.bedrooms is not None:
-            parts.append(f"{self.bedrooms} bed")
+            parts.append(f"{self.bedrooms}+ bed")
         if self.max_price is not None:
             parts.append(f"≤ {self.max_price:g}")
         if self.cities:

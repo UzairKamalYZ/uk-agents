@@ -136,7 +136,7 @@ class Config:
     # Optional: chat that receives the alerts. Empty → the Telegram chat that last talked
     # to the bot, read from SESSION_DB_FILE (agents/property_alerts/chat.py)
     PROPERTY_ALERT_TELEGRAM_CHAT_ID = os.getenv("PROPERTY_ALERT_TELEGRAM_CHAT_ID", "")
-    # Filter: types (house, apartment or both), bedrooms, max price, cities (comma-separated)
+    # Filter: types (house, apartment or both), minimum bedrooms, max price, cities (comma-separated)
     PROPERTY_ALERT_TYPES        = os.getenv("PROPERTY_ALERT_TYPES") or "house,apartment"
     PROPERTY_ALERT_BEDROOMS     = os.getenv("PROPERTY_ALERT_BEDROOMS") or "3"
     PROPERTY_ALERT_MAX_PRICE    = os.getenv("PROPERTY_ALERT_MAX_PRICE") or "2000"

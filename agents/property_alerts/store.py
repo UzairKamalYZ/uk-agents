@@ -65,6 +65,22 @@ class AlertStore:
             self._conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                                (self._BASELINE_KEY, when))
 
+    def get_meta(self, key: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
+
+    def unmatched_seen_since(self, since_utc: str) -> list[str]:
+        """Ids first seen at or after this time that did not match (to re-check under a new filter)."""
+        with self._lock:
+            return [row[0] for row in self._conn.execute(
+                "SELECT id FROM seen WHERE first_seen >= ? AND id NOT IN (SELECT id FROM matches)",
+                (since_utc,))]
+
     def seen_ids(self) -> set[str]:
         with self._lock:
             return {row[0] for row in self._conn.execute("SELECT id FROM seen")}

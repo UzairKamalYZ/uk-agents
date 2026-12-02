@@ -154,6 +154,7 @@ class PropertyAlertMonitor:
         ids = self._source.list_ids()
         if not self._store.is_baselined():
             self._baseline(ids)
+        self._recheck_if_filter_changed()
 
         seen = self._store.seen_ids()
         new_ids = [i for i in ids if i not in seen]
@@ -168,6 +169,24 @@ class PropertyAlertMonitor:
         """The city a match is counted under: a configured city, else its own, else 'Other'."""
         return self._filter.city_of(meta) or str(meta.get("city") or "").strip() or "Other"
 
+    def _recheck_if_filter_changed(self) -> None:
+        """When the filter differs from the last check's (e.g. 3 bedrooms → 3 or more), today's
+        listings that didn't match are checked again, so the new filter covers today too."""
+        current = repr(self._filter)
+        if self._store.get_meta("filter") == current:
+            return
+        # No stored filter (a store from before this check existed) counts as a change too.
+        # Only listings indexed today are re-checked: the backlog recorded at the first check
+        # also has today's first_seen, and must stay quiet.
+        since = self._start_of_today_utc()
+        listings = self._source.fetch(self._store.unmatched_seen_since(since))
+        today = {i: m for i, m in listings.items() if str(m.get("crawled_at") or "") >= since}
+        matches = {i: meta for i, meta in today.items() if self._filter.matches(meta)}
+        self._store.record([], matches)
+        self._store.set_meta("filter", current)
+        logger.info("[property_alerts] filter is now: %s — re-checked %d of today's listings, "
+                    "%d match", self._filter.describe(), len(today), len(matches))
+
     def _baseline(self, ids: list[str]) -> None:
         """First check: listings indexed before today count as seen (no alert for the backlog);
         today's are left as new, so the next step alerts the ones that match."""
@@ -178,6 +197,7 @@ class PropertyAlertMonitor:
         listings = self._source.fetch(candidates)
         today = {i for i, meta in listings.items() if str(meta.get("crawled_at") or "") >= since}
         self._store.baseline([i for i in candidates if i not in today])
+        self._store.set_meta("filter", repr(self._filter))   # today's listings are checked next
         logger.info("[property_alerts] first check%s: %d listings in the index, %d of them indexed "
                     "today — those are checked against the filter, older ones are not alerted",
                     " (redone)" if forgotten else "", len(ids), len(today))
