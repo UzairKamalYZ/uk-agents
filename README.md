@@ -803,7 +803,7 @@ Example `MAIL_ACCOUNTS` value:
 
 ### Property Alerts
 
-`python -m agents.property_alerts.main` (add `--once` for a single check) sends a greeting to the Telegram chat each time it starts ("I'm your Property Alert Agent…", with the filter it watches for), then checks the Pinecone index every `PROPERTY_ALERT_INTERVAL_MINUTES`. Listing ids it has never seen are fetched and filtered; matches are sent as one Telegram message, city by city: how many new listings each watched city has, with the cheapest one in full, a 0 for the cities with nothing new, and today's counts per city. On its first run, listings indexed before today are recorded without an alert (no flood from the backlog); today's are checked like new ones. The type is read from the listing's type field in English, Dutch or French ("Appartement", "Woning", "Maison"…), else its title or text; a city matches by name, district ("Borgerhout", "Gentbrugge") or postcode. `--report` prints how today's listings fared against the filter — how many matched, and why the rest did not — to diagnose a quiet day. A failed send is retried on the next check.
+`python -m agents.property_alerts.main` (add `--once` for a single check) sends a greeting to the Telegram chat each time it starts ("I'm your Property Alert Agent…", with the filter it watches for), then checks the Pinecone index every `PROPERTY_ALERT_INTERVAL_MINUTES`. Listing ids it has never seen are fetched and filtered; matches are sent as one Telegram message, city by city: how many new listings each watched city has, with its 3 cheapest in full, a 0 for the cities with nothing new, and today's counts per city. On its first run, listings indexed before today are recorded without an alert (no flood from the backlog); today's are checked like new ones. The type is read from the listing's type field in English, Dutch or French ("Appartement", "Woning", "Maison"…), else its title or text; a city matches by name, district ("Borgerhout", "Gentbrugge") or postcode. `--report` prints how today's listings fared against the filter — how many matched, and why the rest did not — to diagnose a quiet day. A failed send is retried on the next check.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -813,6 +813,7 @@ Example `MAIL_ACCOUNTS` value:
 | `PROPERTY_ALERT_MAX_PRICE` | `2000` | Maximum price, inclusive; empty → any |
 | `PROPERTY_ALERT_CITIES` | `Brussels,Antwerp,Mechelen,Ghent,Zaventem` | Cities; Dutch/French spellings (Gent, Antwerpen, Bruxelles…) and the 19 Brussels communes match too |
 | `PROPERTY_ALERT_INTERVAL_MINUTES` | `15` | Minutes between checks |
+| `PROPERTY_ALERT_TOP_PER_CITY` | `3` | New listings shown in full per city in an alert, cheapest first |
 | `PROPERTY_ALERT_TIMEZONE` | `Europe/Brussels` | Where "today" starts for the daily count |
 | `PROPERTY_ALERT_DB_FILE` | per-user data dir `/property_alerts/alerts.db` | Ids already seen and matches already alerted |
 

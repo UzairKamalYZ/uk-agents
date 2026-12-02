@@ -5,7 +5,8 @@ On start it sends a greeting, then every PROPERTY_ALERT_INTERVAL_MINUTES:
   1. list the listing ids in the index and keep those never seen before (AlertStore);
   2. fetch their metadata and keep the ones the AlertFilter matches;
   3. send ONE Telegram message, city by city: how many new matches each city has, with
-     the cheapest one in full; the cities with none get a 0; then today's counts per city.
+     its PROPERTY_ALERT_TOP_PER_CITY (3) cheapest in full; the cities with none get a 0;
+     then today's counts per city.
 
 The first check records the listings indexed before today as seen — no alert for the
 backlog — and checks today's against the filter like new ones.
@@ -72,11 +73,12 @@ def _plural(n: int, word: str = "listing") -> str:
 
 
 def format_alert(by_city: dict[str, list[dict]], today_by_city: dict[str, int],
-                 cities: list[str], criteria: str) -> str:
+                 cities: list[str], criteria: str, top: int = 3) -> str:
     """
     by_city       : city → metadata of its new matching listings (at least one city non-empty)
     today_by_city : city → matches found today, these included
     cities        : every city watched, in the configured order (a city without news shows 0)
+    top           : how many listings each city shows in full, cheapest first
     """
     total = sum(len(found) for found in by_city.values())
     header = ("🏠 1 new listing matches your search" if total == 1
@@ -87,11 +89,16 @@ def format_alert(by_city: dict[str, list[dict]], today_by_city: dict[str, int],
                        key=lambda c: (-len(by_city[c]), order.get(c, len(order)), c))
     sections = []
     for city in with_news:
-        found = by_city[city]
+        found = sorted(by_city[city], key=_price)
+        shown = found[:max(top, 1)]
         title = f"📍 {city}: {_plural(len(found))}"
-        if len(found) > 1:
-            title += " · the cheapest:"
-        sections.append(f"{title}\n{format_listing(min(found, key=_price))}")
+        if len(found) > len(shown):
+            title += f" · the {len(shown)} cheapest:" if len(shown) > 1 else " · the cheapest:"
+        if len(shown) == 1:
+            sections.append(f"{title}\n{format_listing(shown[0])}")
+        else:
+            listings = "\n\n".join(f"{n}. {format_listing(meta)}" for n, meta in enumerate(shown, 1))
+            sections.append(f"{title}\n{listings}")
     quiet = [c for c in cities if not by_city.get(c)]
     if quiet:
         sections.append("📍 " + " · ".join(f"{c}: 0" for c in quiet))
@@ -123,6 +130,7 @@ class PropertyAlertMonitor:
         alert_filter: AlertFilter | None = None,
         interval_minutes: int | None = None,
         timezone_name: str | None = None,
+        top_per_city: int | None = None,
     ) -> None:
         self._send = send
         self._source = source or PineconeListingSource()
@@ -132,6 +140,7 @@ class PropertyAlertMonitor:
         self._tz = ZoneInfo(timezone_name or Config.PROPERTY_ALERT_TIMEZONE)
         self._stopped = threading.Event()
         self._greeted = False
+        self._top = top_per_city or Config.PROPERTY_ALERT_TOP_PER_CITY
 
     # ------------------------------------------------------------------
 
@@ -198,7 +207,8 @@ class PropertyAlertMonitor:
         for meta in pending.values():
             by_city.setdefault(self._city_label(meta), []).append(meta)
         today = Counter(self._city_label(m) for m in self._store.found_since(self._start_of_today_utc()))
-        text = format_alert(by_city, dict(today), list(self._filter.cities), self._filter.describe())
+        text = format_alert(by_city, dict(today), list(self._filter.cities), self._filter.describe(),
+                            top=self._top)
         try:
             self._send(text)
         except Exception as exc:

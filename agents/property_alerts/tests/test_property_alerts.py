@@ -237,18 +237,44 @@ def test_a_new_matching_listing_is_alerted_once(setup):
     assert len(sent) == 1
 
 
-def test_many_new_listings_send_the_count_and_the_cheapest(setup):
+def test_many_new_listings_send_the_count_and_the_three_cheapest(setup):
     monitor, source, sent = setup
     monitor.check()
-    for n, price in enumerate([1900, 1200, 1700]):
+    for n, price in enumerate([1900, 1200, 1700, 1500, 1950]):
         source.listings[f"crawl-{n}"] = listing(price=price, url=f"https://example.test/{price}")
     monitor.check()
+    text = sent[0]
     assert len(sent) == 1
-    assert "3 new listings match your search" in sent[0]
-    assert "📍 Brussels: 3 new listings · the cheapest:" in sent[0]
-    assert "https://example.test/1200" in sent[0]
-    assert "https://example.test/1900" not in sent[0]
-    assert "Found today: 3 (Brussels 3)" in sent[0]
+    assert "5 new listings match your search" in text
+    assert "📍 Brussels: 5 new listings · the 3 cheapest:" in text
+    # cheapest first, numbered; the two dearest are left out
+    assert text.index("1. ") < text.index("https://example.test/1200") < text.index("2. ") \
+        < text.index("https://example.test/1500") < text.index("3. ") < text.index("https://example.test/1700")
+    assert "https://example.test/1900" not in text and "https://example.test/1950" not in text
+    assert "Found today: 5 (Brussels 5)" in text
+
+
+def test_a_city_with_three_or_fewer_shows_them_all_without_saying_cheapest(setup):
+    monitor, source, sent = setup
+    monitor.check()
+    for price in (1800, 1300):
+        source.listings[f"crawl-{price}"] = listing(price=price, url=f"https://example.test/{price}")
+    monitor.check()
+    assert "📍 Brussels: 2 new listings\n1. " in sent[0]
+    assert "https://example.test/1300" in sent[0] and "https://example.test/1800" in sent[0]
+
+
+def test_top_per_city_is_configurable(tmp_path):
+    source = FakeSource({})
+    sent: list[str] = []
+    with PropertyAlertMonitor(send=sent.append, source=source, store=AlertStore(tmp_path / "a.db"),
+                              alert_filter=DEFAULT, interval_minutes=15, top_per_city=1) as monitor:
+        monitor.check()
+        for price in (1800, 1300):
+            source.listings[f"crawl-{price}"] = listing(price=price, url=f"https://example.test/{price}")
+        monitor.check()
+    assert "📍 Brussels: 2 new listings · the cheapest:" in sent[0]
+    assert "https://example.test/1800" not in sent[0]
 
 
 def test_the_alert_gives_each_city_its_count_and_cheapest_and_a_zero_for_the_rest(setup):
@@ -265,10 +291,11 @@ def test_the_alert_gives_each_city_its_count_and_cheapest_and_a_zero_for_the_res
     text = sent[0]
     assert "8 new listings match your search" in text
     # most listings first, each with its own cheapest
-    assert text.index("📍 Antwerp: 4 new listings · the cheapest:") < text.index("📍 Zaventem: 3 new listings")
+    assert text.index("📍 Antwerp: 4 new listings · the 3 cheapest:") < text.index("📍 Zaventem: 3 new listings")
     assert text.index("📍 Zaventem: 3 new listings") < text.index("📍 Ghent: 1 new listing\n")
-    assert "https://example.test/antwerp-1100" in text and "https://example.test/antwerp-1500" not in text
-    assert "https://example.test/zaventem-1300" in text and "https://example.test/zaventem-1600" not in text
+    assert all(f"https://example.test/antwerp-{p}" in text for p in (1100, 1500, 1700))
+    assert "https://example.test/antwerp-1900" not in text
+    assert all(f"https://example.test/zaventem-{p}" in text for p in (1300, 1600, 1800))
     assert "https://example.test/ghent" in text
     assert "📍 Brussels: 0 · Mechelen: 0" in text
     assert "Found today: 8 (Antwerp 4 · Zaventem 3 · Ghent 1)" in text

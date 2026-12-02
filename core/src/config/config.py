@@ -141,6 +141,8 @@ class Config:
     PROPERTY_ALERT_BEDROOMS     = os.getenv("PROPERTY_ALERT_BEDROOMS") or "3"
     PROPERTY_ALERT_MAX_PRICE    = os.getenv("PROPERTY_ALERT_MAX_PRICE") or "2000"
     PROPERTY_ALERT_CITIES       = os.getenv("PROPERTY_ALERT_CITIES") or "Brussels,Antwerp,Mechelen,Ghent,Zaventem"
+    # How many new listings each city shows in full in an alert, cheapest first
+    PROPERTY_ALERT_TOP_PER_CITY = int(os.getenv("PROPERTY_ALERT_TOP_PER_CITY") or "3")
     # Minutes between checks of the index
     PROPERTY_ALERT_INTERVAL_MINUTES = int(os.getenv("PROPERTY_ALERT_INTERVAL_MINUTES") or "15")
     # "Today" for the daily count
